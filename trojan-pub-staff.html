@@ -1125,6 +1125,7 @@ const DOC_TYPES = ['Aadhaar card', 'PAN card', 'Photograph', 'Educational certif
 const ATT = { P: 'Present', HD: 'Half day', A: 'Absent', L: 'Paid leave', WO: 'Week off' };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthName = ym => { const [y, m] = ym.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; };
+const addWorkDays = (iso, n) => { let d = iso; while (n > 0){ d = addDays(d, 1); if (new Date(d + 'T00:00:00').getDay() !== 0) n--; } return d; };
 const daysIn = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 
 function letterHead(){
@@ -1134,9 +1135,23 @@ function letterHead(){
     <div style="flex:1;"><div style="font-family:Oswald,Georgia,serif;font-size:26px;font-weight:700;letter-spacing:.08em;color:#1a1f2b;">${esc(h.coName)}</div>
       <div style="font-size:12.5px;color:#444;line-height:1.5;">${esc(h.addr1)} ${esc(h.addr2)}<br>${esc(h.addr3)} · Phone: ${esc(h.phone)}${h.email ? ' · ' + esc(h.email) : ''}${h.gstin ? '<br>GSTIN: ' + esc(h.gstin) : ''}</div></div></div>`;
 }
-function letterFoot(){ return `<div style="margin-top:28px;border-top:1px solid #d9c38a;padding-top:6px;font-size:10.5px;color:#777;text-align:center;">${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</div>`; }
-function paper(inner){ return `<div class="paper" style="background:#fff;color:#1a1a1a;width:794px;max-width:100%;padding:44px 52px;font-family:Inter,Arial,sans-serif;font-size:13.5px;line-height:1.55;box-sizing:border-box;">${letterHead()}${inner}${letterFoot()}</div>`; }
-
+function letterFoot(n, total){ return `<div style="border-top:1px solid #d9c38a;padding-top:6px;font-size:10px;color:#777;display:flex;justify-content:space-between;"><span>${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</span>${total > 1 ? `<span>Page ${n} of ${total}</span>` : ''}</div>`; }
+// Fixed A4 pages (794 × 1123 px at 96 dpi). Each page has the letterhead and footer; the body shrinks its text if needed so nothing spills over.
+function pages(bodies){
+  return bodies.map((b, i) => `<div class="pg" style="width:794px;height:1123px;background:#fff;color:#1a1a1a;padding:38px 52px 26px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;font-family:Inter,Arial,sans-serif;line-height:1.5;margin:0 auto 14px;box-shadow:0 2px 10px rgba(0,0,0,.25);">
+    ${letterHead()}<div class="pgbody" style="flex:1;overflow:hidden;font-size:13.5px;">${b}</div>${letterFoot(i + 1, bodies.length)}</div>`).join('');
+}
+function paper(inner){ return pages([inner]); }
+function fitPages(root){
+  (root || document).querySelectorAll('.pgbody').forEach(b => { let f = 13.5; b.style.fontSize = f + 'px'; while (b.scrollHeight > b.clientHeight + 1 && f > 10){ f -= 0.25; b.style.fontSize = f + 'px'; } });
+}
+function showPages(hostId, html){
+  const h = $(hostId); if (!h) return;
+  h.innerHTML = `<div class="pgwrap" style="overflow:auto;background:#d9d5cc;padding:14px;border-radius:8px;max-height:75vh;"><div class="pgscale" style="transform-origin:top left;">${html}</div></div>`;
+  fitPages(h);
+  const wrap = h.querySelector('.pgwrap'), sc = h.querySelector('.pgscale'), avail = wrap.clientWidth - 28;
+  if (avail < 794){ const k = avail / 794; sc.style.transform = `scale(${k})`; sc.style.height = (sc.scrollHeight * k) + 'px'; sc.style.width = '794px'; }
+}
 function words(n){                                    // Indian number to words (rupees)
   n = Math.round(Number(n) || 0); if (!n) return 'Zero';
   const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -1148,13 +1163,23 @@ function words(n){                                    // Indian number to words 
   return parts.join(' ');
 }
 async function toPdf(html, name){
-  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
-  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;';
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;background:#fff;';
   host.innerHTML = html; document.body.appendChild(host);
   try {
     await Promise.all([...host.querySelectorAll('img')].map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
-    const blob = await html2pdf().set({ margin: 0, filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'pt', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(host.firstElementChild).outputPdf('blob');
-    return new File([blob], name, { type: 'application/pdf' });
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    fitPages(host);
+    const pdf = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4', orientation: 'portrait', compress: true });
+    const pgs = [...host.querySelectorAll('.pg')];
+    for (let i = 0; i < pgs.length; i++){
+      pgs[i].style.margin = '0'; pgs[i].style.boxShadow = 'none';
+      const c = await html2canvas(pgs[i], { scale: 2, backgroundColor: '#ffffff', useCORS: true, width: 794, height: 1123, windowWidth: 794 });
+      if (i) pdf.addPage('a4', 'portrait');
+      pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 595.28, 841.89);
+    }
+    return new File([pdf.output('blob')], name, { type: 'application/pdf' });
   } finally { host.remove(); }
 }
 function downloadFile(file){ const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); }
@@ -1164,7 +1189,11 @@ async function sharePdf(file, text){
 }
 const waNum = p => { let d = String(p || '').replace(/\D/g, ''); if (d.length === 10) d = '91' + d; return d; };
 function openWa(phone, text){ const n = waNum(phone); window.open(`https://wa.me/${n}?text=${encodeURIComponent(text)}`, '_blank'); }
-function printHtml(html){ $('printArea').innerHTML = `<div style="background:#fff">${html}</div>`; $('printArea').classList.remove('hidden'); window.print(); setTimeout(() => $('printArea').classList.add('hidden'), 500); }
+function printHtml(html){
+  const pa = $('printArea');
+  pa.innerHTML = `<style>@media print{@page{size:A4;margin:0}#printArea .pg{margin:0!important;box-shadow:none!important;page-break-after:always;break-after:page}#printArea .pg:last-child{page-break-after:auto;break-after:auto}}</style>${html}`;
+  pa.classList.remove('hidden'); fitPages(pa); window.print(); setTimeout(() => { pa.classList.add('hidden'); pa.innerHTML = ''; }, 500);
+}
 
 // file -> compressed data URL (images) or data URL (small PDFs), to keep documents inside Firestore
 async function fileToStored(file){
@@ -1461,10 +1490,11 @@ function slipHtml(r){
 let slipCur = null;
 function slip(id){
   const r = payRun.rows[id]; if (!r) return; slipCur = r;
-  openModal(`<div style="overflow:auto;max-height:70vh;background:#e9e6df;padding:10px;border-radius:8px;">${slipHtml(r)}</div>
+  openModal(`<div id="slipPages"></div>
     <div class="small muted" style="margin-top:8px;">WhatsApp: ${esc(r.whatsapp || 'no number saved')}</div><div class="err" id="slipErr"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.slipShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.slipWa()">Send WhatsApp message</button><button class="btn sec" onclick="RD.slipPdf()">Download PDF</button><button class="btn sec" onclick="RD.slipPrint()">Print</button><button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
   document.querySelector('#modalHost .box').style.maxWidth = '900px';
+  showPages('slipPages', slipHtml(r));
 }
 const slipName = r => `Payslip-${r.code}-${payMonth}.pdf`;
 const slipText = r => { const c = payCalc(r, payRun.D); return `Hi ${r.name}, your payslip for ${monthName(payMonth)} from ${hrSet.coName}:\nPaid days: ${r.paidDays}/${payRun.D}\nEarnings: ₹${c.earn.toLocaleString('en-IN')}\nDeductions: ₹${c.ded.toLocaleString('en-IN')}\nNet pay: ₹${c.net.toLocaleString('en-IN')}\nThank you for your hard work!`; };
@@ -1477,7 +1507,7 @@ function slipPrint(){ printHtml(slipHtml(slipCur)); }
 let offerCur = null;
 function offerFor(id){ closeModal(); hrView = 'offer'; tab('hrms'); offerFill(id); }
 function hrOffer(){
-  const o = offerCur || { date: today(), joinDate: addDays(today(), 7), validTill: addDays(today(), 7), probation: 3, notice: 30, hours: 9, shift: '5:00 PM – 1:00 AM', weeklyOff: 'one rotational weekly off', designation: 'Steward / Waiter', department: 'Service', gross: '', food: 'Yes', accommodation: 'No' };
+  const o = offerCur || { date: today(), joinDate: addDays(today(), 7), validTill: addWorkDays(today(), 7), probation: 3, notice: 30, hours: 9, shift: '5:00 PM – 1:00 AM', weeklyOff: 'one rotational weekly off', designation: 'Steward / Waiter', department: 'Service', gross: '', food: 'Yes', accommodation: 'No' };
   offerCur = o;
   const f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="o_${k}" type="${t}" value="${esc(o[k] ?? '')}" ${extra} oninput="RD.offerSet('${k}',this.value)"></div>`;
   const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="o_${k}" onchange="RD.offerSet('${k}',this.value)">${opts.map(x => `<option ${String(o[k] ?? '') === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
@@ -1485,17 +1515,17 @@ function hrOffer(){
     <div class="row"><div class="field"><label>Fill from employee</label><select onchange="RD.offerFill(this.value)"><option value="">— new candidate —</option>${employees.filter(e => e.status !== 'Left').map(e => `<option value="${e.id}" ${o.empId === e.id ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)}</option>`).join('')}</select></div>${f('date', 'Letter date', 'date')}${f('ref', 'Reference no.', 'text', 'placeholder="auto"')}</div>
     <div class="row">${f('name', 'Candidate name *')}${f('address', 'Candidate address')}${f('phone', 'Mobile / WhatsApp', 'tel')}</div>
     <div class="row">${s('designation', 'Designation', DESIGNATIONS)}${s('department', 'Department', DEPTS)}${f('reportsTo', 'Reports to')}${f('joinDate', 'Joining date', 'date')}</div>
-    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', 'min="0"')}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}${f('validTill', 'Offer valid till', 'date')}</div>
+    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', 'min="0"')}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}<div class="field"><label>Offer valid till (7 working days)</label><input id="o_validTill" type="date" value="${esc(o.validTill || '')}" readonly title="7 working days (Mon–Sat) from the letter date"></div></div>
     <div class="row">${f('shift', 'Shift timing')}${f('hours', 'Working hours / day', 'number', 'min="1"')}${f('weeklyOff', 'Weekly off')}${s('food', 'Food on duty', ['Yes', 'No'])}${s('accommodation', 'Accommodation', ['No', 'Yes'])}</div>
     <div class="field"><label>Extra terms (optional, one per line)</label><textarea id="o_extra" rows="2" oninput="RD.offerSet('extra',this.value)">${esc(o.extra || '')}</textarea></div>
     <div class="err" id="oErr"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="RD.offerPreview()">Preview letter</button></div></div>
     <div id="offerOut"></div>`;
 }
-function offerSet(k, v){ offerCur[k] = v; }
+function offerSet(k, v){ offerCur[k] = v; if (k === 'date' && v){ offerCur.validTill = addWorkDays(v, 7); const e = $('o_validTill'); if (e) e.value = offerCur.validTill; } }
 function offerFill(id){
   const e = employees.find(x => x.id === id);
-  if (e) offerCur = { ...(offerCur || {}), empId: e.id, name: e.name, address: e.address || e.permAddress || '', phone: e.whatsapp || e.phone || '', designation: e.designation, department: e.department, reportsTo: e.reportsTo || '', joinDate: e.doj, gross: e.gross, basic: e.basic, hra: e.hra, allow: e.allow, probation: e.probation ?? 3, shift: e.shift || '', weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off', food: e.food || 'Yes', accommodation: e.accommodation || 'No' };
+  if (e) offerCur = { ...(offerCur || {}), empId: e.id, name: e.name, address: e.address || e.permAddress || '', phone: e.whatsapp || e.phone || '', designation: e.designation, department: e.department, reportsTo: e.reportsTo || '', joinDate: e.doj, gross: e.gross, basic: e.basic, hra: e.hra, allow: e.allow, probation: e.probation ?? 3, shift: e.shift || '', weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off', food: e.food || 'Yes', accommodation: e.accommodation || 'No', validTill: addWorkDays((offerCur && offerCur.date) || today(), 7) };
   else if (offerCur) offerCur.empId = '';
   hrOffer();
 }
@@ -1519,34 +1549,37 @@ function offerTerms(o){
   ];
 }
 function offerHtml(o){
-  const g = Number(o.gross) || 0, basic = o.basic || Math.round(g * 0.5), hra = o.hra || Math.round(g * 0.2), allow = o.allow || (g - basic - hra);
-  const tr = (a, b, c) => `<tr><td style="padding:6px 8px;border:1px solid #ddd;">${a}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${b}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${c}</td></tr>`;
+  const g = Number(o.gross) || 0, basic = Number(o.basic) || Math.round(g * 0.5), hra = Number(o.hra) || Math.round(g * 0.2), allow = Number(o.allow) || (g - basic - hra);
+  const valid = o.validTill || addWorkDays(o.date || today(), 7), first = String(o.name || '').trim().split(' ')[0] || 'Candidate';
+  const th = 'background:#f5ecd6;padding:5px 8px;border:1px solid #ddd;', td = 'padding:5px 8px;border:1px solid #ddd;';
+  const tr = (a, b, c, bold) => `<tr><td style="${td}">${bold ? '<b>' + a + '</b>' : a}</td><td style="${td}text-align:right;">${bold ? '<b>' + b + '</b>' : b}</td><td style="${td}text-align:right;">${bold ? '<b>' + c + '</b>' : c}</td></tr>`;
   const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
-  return paper(`<div style="display:flex;justify-content:space-between;font-size:12.5px;"><span>Ref: ${esc(ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
-    <div style="margin:16px 0 4px;"><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}</div>
-    <div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.08em;margin:18px 0 12px;text-decoration:underline;">LETTER OF OFFER</div>
-    <p>Dear ${esc(String(o.name || '').split(' ')[0] || 'Candidate')},</p>
-    <p>We are pleased to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}${o.reportsTo ? `, reporting to <b>${esc(o.reportsTo)}</b>` : ''}. Your expected date of joining is <b>${fmtD(o.joinDate)}</b>.</p>
-    <p>Your monthly gross salary will be <b>₹${g.toLocaleString('en-IN')}</b> (Rupees ${words(g)} only), as detailed in Annexure A. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}</p>
-    <p>This offer is subject to the terms and conditions below. Please sign and return a copy of this letter by <b>${fmtD(o.validTill)}</b>, after which the offer will lapse.</p>
-    <div style="font-weight:700;margin:16px 0 6px;">Terms and conditions</div>
-    <ol style="padding-left:20px;margin:0;">${offerTerms(o).map(t => `<li style="margin-bottom:6px;">${t}</li>`).join('')}</ol>
-    <p style="margin-top:14px;">We look forward to welcoming you to the Trojan family.</p>
-    <div style="display:flex;justify-content:space-between;margin-top:36px;"><div>For <b>${esc(hrSet.coName)}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:12px;color:#555">${esc(hrSet.signTitle)}</span></div>
-      <div style="text-align:right;">Accepted by<br><br><br>______________________<br>${esc(o.name)}<br><span style="font-size:12px;color:#555">Date:</span></div></div>
-    <div style="page-break-before:always;break-before:page;height:1px;"></div>
-    <div style="font-weight:700;font-size:15px;margin:10px 0 10px;">Annexure A · Salary structure</div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Component</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">Monthly ₹</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">Yearly ₹</th></tr></thead><tbody>
-      ${tr('Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN'))}${tr('House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN'))}${tr('Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN'))}
-      ${tr('<b>Gross salary</b>', '<b>' + g.toLocaleString('en-IN') + '</b>', '<b>' + (g * 12).toLocaleString('en-IN') + '</b>')}</tbody></table>
-    <p style="font-size:12.5px;margin-top:10px;">Salary is paid for days worked (paid days ÷ days in the month). Overtime and incentives, if any, are paid in addition. Salary advances, fines and recoveries are deducted from the monthly salary.</p>`);
+  const sign = `<div style="margin-top:22px;">Warm regards,<br>For <b>${esc(hrSet.coName)}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:.9em;color:#555">${esc(hrSet.signTitle)}</span></div>`;
+  const page1 = `<div style="display:flex;justify-content:space-between;font-size:.92em;"><span>Ref: ${esc(ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
+    <div style="margin:12px 0 0;">To,<br><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}</div>
+    <div style="text-align:center;font-weight:700;font-size:1.25em;letter-spacing:.12em;margin:16px 0 12px;">OFFER LETTER</div>
+    <p style="margin:0 0 9px;">Dear ${esc(first)},</p>
+    <p style="margin:0 0 9px;">It gives us great pleasure to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.</p>
+    <p style="margin:0 0 9px;">Your date of joining will be <b>${fmtD(o.joinDate)}</b>${o.reportsTo ? `, and you will report to <b>${esc(o.reportsTo)}</b>` : ''}. Your monthly gross salary will be <b>₹${g.toLocaleString('en-IN')}</b> (Rupees ${words(g)} only), made up as follows:</p>
+    <table style="width:100%;border-collapse:collapse;font-size:.95em;margin:4px 0 10px;"><thead><tr><th style="${th}text-align:left;">Component</th><th style="${th}text-align:right;">Monthly ₹</th><th style="${th}text-align:right;">Yearly ₹</th></tr></thead><tbody>
+      ${tr('Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN'))}${tr('House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN'))}${tr('Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN'))}${tr('Gross salary', g.toLocaleString('en-IN'), (g * 12).toLocaleString('en-IN'), true)}</tbody></table>
+    <p style="margin:0 0 9px;">Your shift will be <b>${esc(o.shift || 'as per the roster')}</b> (about ${esc(o.hours || 9)} hours a day), with ${esc(o.weeklyOff || 'one weekly off')}. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}You will be on probation for ${Number(o.probation) || 0} month${Number(o.probation) === 1 ? '' : 's'}.</p>
+    <div style="border:1px solid #b88a2f;background:#fbf6ea;border-radius:6px;padding:9px 12px;margin:10px 0;"><b>Validity of this offer:</b> this offer is valid for <b>7 (seven) working days</b> from the date of this letter, that is, up to <b>${fmtD(valid)}</b>. If we do not receive your signed acceptance by then, the offer will be treated as <b>not accepted</b> and will stand withdrawn.</div>
+    <p style="margin:0 0 9px;">Your employment will be governed by the terms and conditions on the next page. Please sign the acceptance at the end and return a copy to us.</p>
+    <p style="margin:0;">We are delighted to have you with us and look forward to welcoming you to the Trojan family.</p>${sign}`;
+  const page2 = `<div style="font-weight:700;font-size:1.1em;letter-spacing:.06em;margin:0 0 8px;">TERMS AND CONDITIONS OF EMPLOYMENT</div>
+    <ol style="padding-left:28px;margin:0;">${offerTerms(o).map(t => `<li style="margin-bottom:5px;">${t}</li>`).join('')}</ol>
+    <div style="margin-top:14px;border-top:1px dashed #999;padding-top:10px;"><b>ACCEPTANCE</b><br>I have read and understood this offer letter and the terms and conditions above, and I accept them. I will join on ${fmtD(o.joinDate)}.
+      <div style="display:flex;justify-content:space-between;margin-top:30px;"><div>______________________<br>${esc(o.name)}</div><div>Date: ____________</div><div>Place: ____________</div></div></div>`;
+  return pages([page1, page2]);
 }
 function offerPreview(){
   const o = offerCur, err = $('oErr'); err.textContent = '';
   if (!o.name || String(o.name).trim().length < 2) return err.textContent = 'Enter the candidate name.';
   if (!(Number(o.gross) > 0)) return err.textContent = 'Enter the monthly gross salary.';
-  $('offerOut').innerHTML = `<div class="card"><div style="overflow:auto;background:#e9e6df;padding:10px;border-radius:8px;">${offerHtml(o)}</div><div class="err" id="oErr2"></div>
+  $('offerOut').innerHTML = `<div class="card"><div id="offerPages"></div><div class="err" id="oErr2"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.offerShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.offerPdf()">Download PDF</button><button class="btn sec" onclick="RD.offerPrint()">Print</button>${o.phone ? `<button class="btn sec" onclick="RD.offerWa()">Send WhatsApp message</button>` : ''}</div></div>`;
+  showPages('offerPages', offerHtml(o));
   $('offerOut').scrollIntoView({ behavior: 'smooth' });
   setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, designation: o.designation, gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
 }
@@ -1554,7 +1587,7 @@ const offerName = o => `Offer-Letter-${String(o.name || 'candidate').replace(/[^
 async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await toPdf(offerHtml(offerCur), offerName(offerCur)), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
 async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await toPdf(offerHtml(offerCur), offerName(offerCur))); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
 function offerPrint(){ printHtml(offerHtml(offerCur)); }
-function offerWa(){ const o = offerCur; openWa(o.phone, `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. Your offer letter is attached / will be shared shortly. Please confirm your acceptance by ${fmtD(o.validTill)}.`); }
+function offerWa(){ const o = offerCur; openWa(o.phone, `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. Your offer letter is attached / will be shared shortly. This offer is valid for 7 working days, up to ${fmtD(o.validTill || addWorkDays(o.date || today(), 7))}; please confirm your acceptance by then.`); }
 
 // ----- letterhead & HR settings -----
 function hrSettings(){
@@ -1566,7 +1599,8 @@ function hrSettings(){
     <h3 style="margin-top:8px;">Payroll</h3>
     <div class="row"><div class="field"><label>Weekly off is</label><select id="h_weekOffPaid"><option value="1" ${h.weekOffPaid ? 'selected' : ''}>Paid</option><option value="0" ${!h.weekOffPaid ? 'selected' : ''}>Unpaid</option></select></div>${f('otRate', 'Default overtime rate ₹ / hour', 'number')}</div>
     <div class="err" id="hErr"></div><button class="btn" onclick="RD.hrSave()">Save</button></div>
-    <div class="card"><h3>Preview</h3><div style="overflow:auto;background:#e9e6df;padding:10px;border-radius:8px;">${paper('<p>Sample letter body.</p>')}</div></div>`;
+    <div class="card"><h3>Preview</h3><div id="lhPrev"></div></div>`;
+  showPages('lhPrev', paper('<p>Sample letter body.</p>'));
 }
 async function hrSave(){
   const g = k => $('h_' + k).value.trim(), data = {};
