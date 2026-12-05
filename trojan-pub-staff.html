@@ -167,7 +167,7 @@ const UNIT_CATS = ['Beer','Wine','Cocktails','Soft Drinks & Mixers','Food'];
 const TABS = { admin:['dash','pos','bills','dayc','inv','purch','exp','rep','hrms','users','set'], manager:['att'], supervisor:['inv','purch'], cashier:['pos','bills','dayc'] };
 const ROLES = ['admin', 'manager', 'supervisor', 'cashier'], ROLE_NAME = { admin: 'Admin', manager: 'Manager', supervisor: 'Supervisor', cashier: 'Cashier' };
 const normRole = r => ({ billing: 'cashier', accountant: 'supervisor' })[r] || r;   // older logins
-const TAB_NAME = { dash:'Dashboard', pos:'Billing', bills:'Bills', dayc:'Day close', inv:'Inventory', purch:'Stock in', exp:'Expenses', rep:'Reports', hrms:'HRMS', att:'Attendance', users:'Users', set:'Settings' };
+const TAB_NAME = { dash:'Dashboard', pos:'Billing', bills:'Bills', dayc:'Day close', inv:'Inventory', purch:'Stock in', exp:'Pub expenses', rep:'Reports', hrms:'HRMS', att:'Attendance', users:'Users', set:'Settings' };
 const EXP_CATS = ['Rent','Salaries','Electricity','Music / DJ','Marketing','Licence & excise','Maintenance','Glassware & supplies','Other'];
 const PAY = ['Cash','UPI','Card'];
 
@@ -206,7 +206,7 @@ function csv(rows, name){
 }
 
 // ---------- auth ----------
-const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Staff attendance: mark today only. Earlier days are view-only.', supervisor: 'Stock: inventory, stock in (invoice upload), adjustments and new items.', cashier: 'Billing with discounts, bills, and the day-close report.' };
+const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Staff attendance: today only. Earlier days are view-only (only the admin can change them).', supervisor: 'Stock: inventory, stock in (invoice upload), adjustments and new items.', cashier: 'Billing with discounts, bills, and the day-close report.' };
 let pickedRole = null;
 const toEmail = v => { v = String(v).trim().toLowerCase(); return v.includes('@') ? v : v.replace(/[^a-z0-9._-]/g, '') + '@rebelden.staff'; };   // a short username becomes a login id
 function pickRole(r){
@@ -918,7 +918,7 @@ async function icdcText(file, say, mode = 'invoice'){
   const c2 = document.createElement('canvas'); c2.width = w; c2.height = h; const g2 = c2.getContext('2d'); const d2 = g.getImageData(0, 0, w, h), q = d2.data;
   for (let i = 0; i < q.length; i += 4){ const v = q[i] > 170 ? 255 : 0; q[i] = q[i + 1] = q[i + 2] = v; }
   g2.putImageData(d2, 0, 0);
-  return icdcOcr([c, c2], say, true);
+  return icdcOcr([c, c2], say, mode === 'invoice');
 }
 // printed / screenshot reports in coloured table cells: keep only dark text, then wipe out the table's grid lines
 function reportCanvas(img){
@@ -1030,7 +1030,7 @@ async function icdcOcr(canvases, say, withQty = false){
   say('Loading the text reader (first time takes a little longer)…');
   await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
   let pass = 0;
-  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading the invoice (pass ${pass} of ${canvases.length})… ${Math.round(m.progress * 100)}%`); } });
+  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading (pass ${pass} of ${canvases.length})… ${Math.round(m.progress * 100)}%`); } });
   try {
     await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
     const out = [];
@@ -1230,7 +1230,7 @@ async function icdcSave(){
 // ================= LETTERHEAD (offer letters, payslips, all staff communication) =================
 const HR_DEFAULT = {
   coName: 'TROJAN PUB & KITCHEN', addr1: '4th Floor, Lulu Mall,', addr2: 'Kukatpally, Hyderabad - 500072,', addr3: 'Telangana, India', phone: '+91 95816 66266', email: '', gstin: '',
-  signName: '', signTitle: 'Proprietor / Authorised Signatory', weekOffPaid: true, otRate: 0
+  signName: '', signTitle: 'Proprietor / Authorised Signatory', weekOffPaid: true, otRate: 0, weekStart: 'Mon'
 };
 let hrSet = { ...HR_DEFAULT }, staffDir = [], employees = [];
 const DESIGNATIONS = ['General Manager', 'Floor Manager', 'Bar Manager', 'Supervisor', 'Captain', 'Steward / Waiter', 'Bartender', 'Bar Back', 'Head Chef', 'Chef de Partie', 'Commis', 'Kitchen Helper', 'Dishwasher', 'Cashier', 'Host / Hostess', 'Security / Bouncer', 'Housekeeping', 'DJ', 'Accountant', 'Store Keeper', 'Other'];
@@ -1562,9 +1562,9 @@ async function slipPdfFile(r){
 // ================= HRMS (admin) =================
 let hrView = 'emp', empQ = '', empShowLeft = false;
 function rHrms(){
-  const tabs = [['emp', 'Employees'], ['att', 'Attendance'], ['pay', 'Payroll & payslips'], ['offer', 'Offer letter'], ['hrset', 'Letterhead & settings']];
+  const tabs = [['emp', 'Employees'], ['att', 'Attendance'], ['pay', 'Payroll & payslips'], ['offer', 'Offer letter'], ['join', 'Joining letter'], ['hrset', 'Letterhead & settings']];
   $('v-hrms').innerHTML = `<div class="chips" style="margin-bottom:14px;">${tabs.map(([k, l]) => `<span class="chip ${hrView === k ? 'on' : ''}" onclick="RD.hrGo('${k}')">${l}</span>`).join('')}</div><div id="hrBody"></div>`;
-  ({ emp: hrEmp, att: () => attDraw('hrBody'), pay: hrPay, offer: hrOffer, hrset: hrSettings })[hrView]();
+  ({ emp: hrEmp, att: () => attDraw('hrBody'), pay: hrPay, offer: hrOffer, join: hrJoin, hrset: hrSettings })[hrView]();
 }
 function hrGo(k){ hrView = k; rHrms(); }
 
@@ -1582,7 +1582,7 @@ function hrEmp(){
     <div class="card scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Designation</th><th>Department</th><th>Joined</th><th>Phone</th><th class="num">Gross / month</th><th>Status</th><th></th></tr></thead><tbody>
     ${list.length ? list.map(e => `<tr><td>${esc(e.code)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.designation)}</td><td>${esc(e.department)}</td><td>${fmtD(e.doj)}</td><td>${esc(e.phone || '')}</td><td class="num">${inr(e.gross || 0)}</td>
       <td><span class="badge ${e.status === 'Active' ? 'b-ok' : e.status === 'Left' ? 'b-bad' : 'b-warn'}">${esc(e.status || 'Active')}</span></td>
-      <td style="white-space:nowrap;"><button class="btn sec sm" onclick="RD.empForm('${e.id}')">Open</button> <button class="btn sec sm" onclick="RD.offerFor('${e.id}')">Offer letter</button></td></tr>`).join('')
+      <td style="white-space:nowrap;"><button class="btn sec sm" onclick="RD.empForm('${e.id}')">Open</button> <button class="btn sec sm" onclick="RD.offerFor('${e.id}')">Offer letter</button> <button class="btn sec sm" onclick="RD.joinFor('${e.id}')">Joining letter</button></td></tr>`).join('')
       : '<tr><td colspan="9" class="muted">No employees yet. Click “+ Add employee”.</td></tr>'}</tbody></table></div>`;
 }
 function empSearch(v){ empQ = v; hrEmp(); const i = document.querySelector('#hrBody input'); if (i){ i.focus(); i.setSelectionRange(v.length, v.length); } }
@@ -1621,7 +1621,7 @@ async function empForm(id){
     <div id="docList" class="small muted">${id ? 'Loading documents…' : 'No documents added yet.'}</div>
     <div class="err" id="eErr2" role="alert"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn" id="eSave" onclick="RD.empSave('${id || ''}')">${id ? 'Save changes' : 'Add employee'}</button>
-      ${id ? `<button class="btn sec" onclick="RD.offerFor('${id}')">Offer letter</button>` : ''}<button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
+      ${id ? `<button class="btn sec" onclick="RD.offerFor('${id}')">Offer letter</button><button class="btn sec" onclick="RD.joinFor('${id}')">Joining letter</button>` : ''}<button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
   document.querySelector('#modalHost .box').style.maxWidth = '980px';
   if (id) docsLoad(id);
 }
@@ -1700,17 +1700,24 @@ function rAtt(){ attDraw('v-att'); }
 async function attDraw(host){
   attHost = host; attDay = attDay || today();
   const el = $(host); if (!el) return;
-  const canEdit = isAdmin() || attDay === today();
+  const canEdit = attCanEdit(attDay), ws = weekStartOf(today());
+  const days = []; for (let k = 0; k < 7; k++){ const d = addDays(ws, k); days.push(d); }
   el.innerHTML = `<div class="toolbar"><div class="field"><label>Date</label><input type="date" value="${attDay}" max="${today()}" onchange="RD.attSet(this.value)"></div>
-    <div class="small muted" style="align-self:end;margin-bottom:14px;">${canEdit ? (isAdmin() ? 'Admin: any day can be corrected.' : 'Mark today’s attendance. Earlier days are view-only.') : '🔒 Earlier day: view only.'}</div></div><div id="attBox" class="card">Loading…</div>`;
+    <div class="small muted" style="align-self:end;margin-bottom:14px;">${isAdmin() ? 'Admin: any day can be corrected.' : canEdit ? 'Mark today’s attendance. Earlier days are view-only; only the admin can change them.' : '🔒 Earlier day: view only. Only the admin can change it.'}</div></div>
+    <div class="chips" style="margin:-4px 0 12px;">${days.map(d => { const wd = new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }); return d > today() ? `<span class="chip" style="opacity:.35;cursor:default">${wd} ${d.slice(8)}</span>` : `<span class="chip ${d === attDay ? 'on' : ''}" onclick="RD.attSet('${d}')">${wd} ${d.slice(8)}</span>`; }).join('')}</div>
+    <div id="attBox" class="card">Loading…</div>`;
   try { const s = await getDoc(doc(db, 'pubAttendance', attDay)); attData = s.exists() ? s.data() : { date: attDay, marks: {} }; }
   catch(e){ console.error(e); $('attBox').innerHTML = '<div class="err">Could not load attendance.</div>'; return; }
   attPaint();
 }
+// only the admin can change earlier days; everyone else can save today only
+function weekStartOf(iso){ const dow = new Date(iso + 'T00:00:00').getDay(), off = (hrSet.weekStart || 'Mon') === 'Sun' ? dow : (dow + 6) % 7; return addDays(iso, -off); }
+function attCanEdit(day){ return isAdmin() || day === today(); }
+function weekLabel(){ const a = weekStartOf(today()), b = addDays(a, 6); return `${fmtD(a)} – ${fmtD(b)}`; }
 function attStaff(){ return staffDir.filter(s => (s.doj || '') <= attDay && (s.active || (s.dol && s.dol >= attDay))).sort((a, b) => String(a.code).localeCompare(String(b.code))); }
 function attPaint(){
   const box = $('attBox'); if (!box) return;
-  const canEdit = isAdmin() || attDay === today(), list = attStaff(), m = attData.marks || {};
+  const canEdit = attCanEdit(attDay), list = attStaff(), m = attData.marks || {};
   const wd = new Date(attDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' });
   const cnt = {}; Object.keys(ATT).forEach(k => cnt[k] = 0); list.forEach(s => { const x = m[s.id]; if (x && cnt[x.s] != null) cnt[x.s]++; });
   box.innerHTML = `<h3>${fmtD(attDay)} · ${wd}</h3>
@@ -1736,7 +1743,7 @@ function attAll(code, offOnly){
 async function attSave(){
   const btn = $('attSave'), err = $('attErr'); btn.disabled = true; err.textContent = '';
   try { const now = new Date().toISOString(); await setDoc(doc(db, 'pubAttendance', attDay), { date: attDay, marks: attData.marks || {}, updatedBy: me.name, updatedAt: now }); attData.updatedAt = now; attData.updatedBy = me.name; attPaint(); }
-  catch(e){ console.error(e); err.textContent = isAdmin() ? 'Could not save. Please try again.' : 'Could not save. Only today’s attendance can be saved.'; btn.disabled = false; }
+  catch(e){ console.error(e); err.textContent = isAdmin() ? 'Could not save. Please try again.' : 'Could not save. Only today’s attendance can be saved; the admin changes earlier days.'; btn.disabled = false; }
 }
 
 // ----- payroll & payslips -----
@@ -1927,6 +1934,103 @@ function offerPreview(){
   $('offerOut').scrollIntoView({ behavior: 'smooth' });
   setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, designation: o.designation, gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
 }
+
+// ----- joining letter (against an employee) -----
+let joinCur = null, joinDocs = [];
+const addMonths = (iso, n) => { const d = new Date(iso + 'T00:00:00'); d.setMonth(d.getMonth() + Number(n || 0)); return isoDate(d); };
+const JOIN_NEED = ['Aadhaar card', 'PAN card', 'Photograph', 'Educational certificate', 'Experience / relieving letter', 'Bank passbook / cancelled cheque'];
+function joinFor(id){ closeModal(); hrView = 'join'; joinCur = { empId: '', date: today() }; tab('hrms'); joinPick(id); }
+async function hrJoin(){
+  joinCur = joinCur || { empId: '', date: today() };
+  const act = employees.filter(e => e.status !== 'Left').sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const o = joinCur, f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="j_${k}" type="${t}" value="${esc(o[k] ?? '')}" ${extra} oninput="RD.joinSet('${k}',this.value)"></div>`;
+  $('hrBody').innerHTML = `<div class="card"><h3>Joining letter</h3>
+    <div class="small muted" style="margin:-4px 0 10px;">Confirms the employee’s joining, job details, salary and documents received. Details come from the employee record; you can adjust the letter below.</div>
+    <div class="row"><div class="field"><label>Employee *</label><select onchange="RD.joinPick(this.value)"><option value="">— choose employee —</option>${act.map(e => `<option value="${e.id}" ${o.empId === e.id ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)} · ${esc(e.designation)}</option>`).join('')}</select></div>
+      ${f('date', 'Letter date', 'date')}${f('ref', 'Reference no.', 'text', 'placeholder="auto"')}</div>
+    ${o.empId ? `<div class="row">${f('doj', 'Date of joining', 'date')}${f('reportsTo', 'Reports to')}${f('shift', 'Shift timing')}${f('weeklyOff', 'Weekly off')}</div>
+      <div class="row">${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('location', 'Work location')}${f('issued', 'Issued on joining', 'text', 'placeholder="e.g. 2 uniforms, staff ID card, locker key"')}</div>
+      <div class="field"><label>Extra note (optional)</label><input id="j_extra" value="${esc(o.extra || '')}" oninput="RD.joinSet('extra',this.value)"></div>` : ''}
+    <div class="err" id="jErr"></div><button class="btn" onclick="RD.joinPreview()" ${o.empId ? '' : 'disabled'}>Preview joining letter</button></div>
+    <div id="joinOut"></div>`;
+}
+async function joinPick(id){
+  const e = employees.find(x => x.id === id);
+  joinCur = e ? { empId: e.id, date: joinCur.date || today(), doj: e.doj, reportsTo: e.reportsTo || '', shift: e.shift || '', weeklyOff: e.weeklyOff || '', probation: e.probation ?? 3, location: `${hrSet.addr1} ${hrSet.addr2}`.replace(/,\s*$/, '').trim(), issued: 'Uniform and staff ID card' } : { empId: '', date: joinCur.date || today() };
+  hrJoin();
+}
+function joinSet(k, v){ joinCur[k] = v; }
+function joinData(){
+  const e = employees.find(x => x.id === joinCur.empId) || {}, o = joinCur;
+  const g = Number(e.gross) || 0, basic = Number(e.basic) || Math.round(g * 0.5), hra = Number(e.hra) || Math.round(g * 0.2), allow = Number(e.allow) || (g - basic - hra);
+  const doj = o.doj || e.doj, pm = Number(o.probation ?? e.probation ?? 0);
+  const ref = o.ref || `TP/HR/JL/${(o.date || today()).slice(0, 7).replace('-', '/')}/${e.code || ''}`;
+  const have = [...new Set(joinDocs.map(d => d.type))], pending = JOIN_NEED.filter(t => !have.includes(t));
+  return { e, o, g, basic, hra, allow, doj, pm, probEnd: pm ? addDays(addMonths(doj, pm), -1) : '', ref, have, pending, first: String(e.name || '').trim().split(' ')[0] || 'Colleague' };
+}
+function joinHtml(){
+  const J = joinData(), e = J.e, o = J.o, co = esc(hrSet.coName);
+  const th = 'background:#f5ecd6;padding:5px 8px;border:1px solid #ddd;text-align:left;', td = 'padding:5px 8px;border:1px solid #ddd;';
+  const det = [['Employee code', e.code], ['Name', e.name], ['Designation', e.designation], ['Department', e.department], ['Employment type', e.employmentType || 'Full-time'], ['Date of joining', fmtD(J.doj)], ['Reports to', o.reportsTo || '—'], ['Shift timing', o.shift || '—'], ['Weekly off', o.weeklyOff || '—'], ['Work location', o.location || '—'], ['Probation', J.pm ? `${J.pm} month${J.pm === 1 ? '' : 's'} (till ${fmtD(J.probEnd)})` : 'Not applicable']];
+  const body = `<div style="display:flex;justify-content:space-between;font-size:.92em;"><span>Ref: ${esc(J.ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
+    <div style="margin:10px 0 0;">To,<br><b>${esc(e.name)}</b> (${esc(e.code)})${e.address ? '<br>' + esc(e.address) : ''}</div>
+    <div style="text-align:center;font-weight:700;font-size:1.25em;letter-spacing:.12em;margin:14px 0 10px;">JOINING LETTER</div>
+    <p style="margin:0 0 8px;">Dear ${esc(J.first)},</p>
+    <p style="margin:0 0 8px;">We are happy to welcome you to <b>${co}</b>. This letter confirms that you have joined us on <b>${fmtD(J.doj)}</b> as <b>${esc(e.designation)}</b> in the <b>${esc(e.department)}</b> department. Your employment details are given below.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:.93em;margin:4px 0 10px;"><tbody>${det.map(([a, b], i) => `<tr><td style="${td}width:34%;background:#faf6ec;">${a}</td><td style="${td}">${esc(b ?? '')}</td></tr>`).join('')}</tbody></table>
+    <table style="width:100%;border-collapse:collapse;font-size:.93em;margin:0 0 10px;"><thead><tr><th style="${th}">Salary component</th><th style="${th}text-align:right;">Monthly ₹</th></tr></thead><tbody>
+      <tr><td style="${td}">Basic</td><td style="${td}text-align:right;">${J.basic.toLocaleString('en-IN')}</td></tr><tr><td style="${td}">House rent allowance</td><td style="${td}text-align:right;">${J.hra.toLocaleString('en-IN')}</td></tr>
+      <tr><td style="${td}">Other allowance</td><td style="${td}text-align:right;">${J.allow.toLocaleString('en-IN')}</td></tr><tr><td style="${td}background:#faf5e8;"><b>Gross salary</b></td><td style="${td}text-align:right;background:#faf5e8;"><b>${J.g.toLocaleString('en-IN')}</b></td></tr></tbody></table>
+    <p style="margin:0 0 8px;"><b>Documents received:</b> ${J.have.length ? J.have.map(esc).join(', ') : 'none yet'}.${J.pending.length ? ` <b>Please submit:</b> ${J.pending.map(esc).join(', ')} within 7 days.` : ''}</p>
+    ${o.issued ? `<p style="margin:0 0 8px;"><b>Issued to you on joining:</b> ${esc(o.issued)}. These remain company property and must be returned when you leave.</p>` : ''}
+    <p style="margin:0 0 8px;">Your employment is governed by the terms and conditions of your offer letter and the company’s policies, as amended from time to time. Salary is paid monthly for the days worked.${o.extra ? ' ' + esc(o.extra) : ''}</p>
+    <p style="margin:0;">We wish you a successful career with the Trojan family.</p>
+    <div style="display:flex;justify-content:space-between;margin-top:22px;"><div>Warm regards,<br>For <b>${co}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:.9em;color:#555">${esc(hrSet.signTitle)}</span></div>
+      <div style="text-align:right;">Received and acknowledged<br><br><br><br>______________________<br>${esc(e.name)}<br><span style="font-size:.9em;color:#555">Date:</span></div></div>`;
+  return pages([body]);
+}
+async function joinPdfFile(){
+  const J = joinData(), e = J.e, o = J.o, co = hrSet.coName;
+  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  d.text(L.L, L.y + 9, `Ref: ${J.ref}`, { size: 9.5, color: GREY }); d.text(L.R, L.y + 9, `Date: ${fmtD(o.date)}`, { size: 9.5, color: GREY, align: 'right' }); L.space(22);
+  L.para('To,', { gap: 0 }); L.para([{ t: e.name, b: true }, { t: ` (${e.code})` }], { gap: 0 }); if (e.address) L.para(e.address, { gap: 0 });
+  L.space(10); L.heading('JOINING LETTER', { center: true, size: 14, cs: 3, gap: 12 });
+  L.para(`Dear ${J.first},`);
+  L.para(runsOf(`We are happy to welcome you to <b>${co}</b>. This letter confirms that you have joined us on <b>${fmtD(J.doj)}</b> as <b>${e.designation}</b> in the <b>${e.department}</b> department. Your employment details are given below.`));
+  const det = [['Employee code', e.code], ['Name', e.name], ['Designation', e.designation], ['Department', e.department], ['Employment type', e.employmentType || 'Full-time'], ['Date of joining', fmtD(J.doj)], ['Reports to', o.reportsTo || '-'], ['Shift timing', o.shift || '-'], ['Weekly off', o.weeklyOff || '-'], ['Probation', J.pm ? `${J.pm} months (till ${fmtD(J.probEnd)})` : 'Not applicable']];
+  const grid = []; for (let i = 0; i < det.length; i += 2) grid.push([det[i][0], { t: String(det[i][1] ?? ''), b: true }, (det[i + 1] || [''])[0], { t: String((det[i + 1] || ['', ''])[1] ?? ''), b: true }]);
+  L.table([{ w: .19 }, { w: .31 }, { w: .19 }, { w: .31 }], grid, { head: false, rh: 18, size: 9.4 });
+  if (o.location) L.para(runsOf(`<b>Work location:</b> ${o.location}`), { size: 10 });
+  L.table([{ w: .6 }, { w: .4, align: 'right' }], [['Salary component', 'Monthly (Rs.)'], ['Basic', J.basic.toLocaleString('en-IN')], ['House rent allowance', J.hra.toLocaleString('en-IN')], ['Other allowance', J.allow.toLocaleString('en-IN')], ['Gross salary', J.g.toLocaleString('en-IN')]], { boldLast: true, rh: 17.5, size: 9.6 });
+  L.para(runsOf(`<b>Documents received:</b> ${J.have.length ? J.have.join(', ') : 'none yet'}.${J.pending.length ? ` <b>Please submit:</b> ${J.pending.join(', ')} within 7 days.` : ''}`), { size: 10 });
+  if (o.issued) L.para(runsOf(`<b>Issued to you on joining:</b> ${o.issued}. These remain company property and must be returned when you leave.`), { size: 10 });
+  L.para(`Your employment is governed by the terms and conditions of your offer letter and the company's policies, as amended from time to time. Salary is paid monthly for the days worked.${o.extra ? ' ' + o.extra : ''}`, { size: 10 });
+  L.para('We wish you a successful career with the Trojan family.', { size: 10 });
+  L.ensure(92); L.space(4); const y = L.y;
+  d.text(L.L, y + 10, 'Warm regards,', { size: 10 }); d.text(L.L, y + 24, `For ${co}`, { font: 'B', size: 10 });
+  d.line(L.L, y + 62, L.L + 160, y + 62, { color: '#555555' }); d.text(L.L, y + 75, hrSet.signName || 'Authorised Signatory', { font: 'B', size: 10 }); d.text(L.L, y + 87, hrSet.signTitle, { size: 8.5, color: GREY });
+  d.text(L.R, y + 10, 'Received and acknowledged', { size: 10, align: 'right' });
+  d.line(L.R - 160, y + 62, L.R, y + 62, { color: '#555555' }); d.text(L.R, y + 75, e.name, { font: 'B', size: 10, align: 'right' }); d.text(L.R, y + 87, 'Date:', { size: 8.5, color: GREY, align: 'right' });
+  L.y = y + 95; L.footers();
+  return new File([d.output()], `Joining-Letter-${e.code}-${String(e.name || '').replace(/[^A-Za-z0-9]+/g, '-')}.pdf`, { type: 'application/pdf' });
+}
+async function joinPreview(){
+  const err = $('jErr'); err.textContent = '';
+  if (!joinCur || !joinCur.empId) return err.textContent = 'Choose the employee.';
+  const e = employees.find(x => x.id === joinCur.empId); if (!e) return err.textContent = 'Employee not found.';
+  if (!(joinCur.doj || e.doj)) return err.textContent = 'Enter the date of joining.';
+  try { const s = await getDocs(query(collection(db, 'pubEmpDocs'), where('empId', '==', e.id))); joinDocs = s.docs.map(d => d.data()); } catch(x){ joinDocs = []; }
+  $('joinOut').innerHTML = `<div class="card"><div id="joinPages"></div><div class="err" id="jErr2"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.joinShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.joinPdf()">Download PDF</button><button class="btn sec" onclick="RD.joinPrint()">Print</button>${e.whatsapp || e.phone ? `<button class="btn sec" onclick="RD.joinWa()">Send WhatsApp message</button>` : ''}</div></div>`;
+  showPages('joinPages', joinHtml());
+  $('joinOut').scrollIntoView({ behavior: 'smooth' });
+  setDoc(doc(collection(db, 'pubLetters')), { type: 'joining', empId: e.id, name: e.name, designation: e.designation, joinDate: joinCur.doj || e.doj, date: joinCur.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
+}
+async function joinShare(){ const m = $('jErr2'); m.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await joinPdfFile(), `Joining letter from ${hrSet.coName}`); m.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); m.textContent = 'Could not create the PDF.'; } }
+async function joinPdf(){ const m = $('jErr2'); m.textContent = 'Preparing PDF…'; try { downloadFile(await joinPdfFile()); m.textContent = ''; } catch(x){ console.error(x); m.textContent = 'Could not create the PDF.'; } }
+function joinPrint(){ printHtml(joinHtml()); }
+function joinWa(){ const J = joinData(), e = J.e; openWa(e.whatsapp || e.phone, `Dear ${e.name}, welcome to ${hrSet.coName}! This confirms your joining on ${fmtD(J.doj)} as ${e.designation} (employee code ${e.code}). Your joining letter is attached / will be shared shortly.${J.pending.length ? ' Please submit: ' + J.pending.join(', ') + '.' : ''}`); }
+
 const offerName = o => `Offer-Letter-${String(o.name || 'candidate').replace(/[^A-Za-z0-9]+/g, '-')}.pdf`;
 async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await offerPdfFile(offerCur), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
 async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await offerPdfFile(offerCur)); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
@@ -1941,7 +2045,7 @@ function hrSettings(){
     <div class="row">${f('addr1', 'Address line 1')}${f('addr2', 'Address line 2')}${f('addr3', 'Address line 3')}</div>
     <div class="row">${f('signName', 'Signatory name')}${f('signTitle', 'Signatory title')}</div>
     <h3 style="margin-top:8px;">Payroll</h3>
-    <div class="row"><div class="field"><label>Weekly off is</label><select id="h_weekOffPaid"><option value="1" ${h.weekOffPaid ? 'selected' : ''}>Paid</option><option value="0" ${!h.weekOffPaid ? 'selected' : ''}>Unpaid</option></select></div>${f('otRate', 'Default overtime rate ₹ / hour', 'number')}</div>
+    <div class="row"><div class="field"><label>Attendance week view starts on</label><select id="h_weekStart"><option value="Mon" ${(h.weekStart || 'Mon') === 'Mon' ? 'selected' : ''}>Monday (Mon – Sun)</option><option value="Sun" ${h.weekStart === 'Sun' ? 'selected' : ''}>Sunday (Sun – Sat)</option></select></div><div class="field"><label>Weekly off is</label><select id="h_weekOffPaid"><option value="1" ${h.weekOffPaid ? 'selected' : ''}>Paid</option><option value="0" ${!h.weekOffPaid ? 'selected' : ''}>Unpaid</option></select></div>${f('otRate', 'Default overtime rate ₹ / hour', 'number')}</div>
     <div class="err" id="hErr"></div><button class="btn" onclick="RD.hrSave()">Save</button></div>
     <div class="card"><h3>Preview</h3><div id="lhPrev"></div></div>`;
   showPages('lhPrev', paper('<p>Sample letter body.</p>'));
@@ -1949,7 +2053,7 @@ function hrSettings(){
 async function hrSave(){
   const g = k => $('h_' + k).value.trim(), data = {};
   ['coName', 'phone', 'email', 'gstin', 'addr1', 'addr2', 'addr3', 'signName', 'signTitle'].forEach(k => data[k] = g(k));
-  data.weekOffPaid = g('weekOffPaid') === '1'; data.otRate = Number(g('otRate')) || 0;
+  data.weekOffPaid = g('weekOffPaid') === '1'; data.otRate = Number(g('otRate')) || 0; data.weekStart = g('weekStart') === 'Sun' ? 'Sun' : 'Mon';
   try { await setDoc(doc(db, 'pubSettings', 'hr'), data); hrSet = { ...HR_DEFAULT, ...data }; hrSettings(); }
   catch(e){ $('hErr').textContent = 'Could not save.'; }
 }
@@ -2099,36 +2203,206 @@ function dcMonthDraw(){
 }
 function dcCsv(){ const keys = DC_FIELDS.filter(([k]) => k !== 'h'); csv([['Date', 'Type', ...keys.map(x => x[1]), 'MTD gross', 'MTD net', 'Average per day', 'Saved by'], ...dcMonth.map(x => [x.date, x.mode, ...keys.map(([k]) => x[k] ?? ''), x.mtdGross, x.mtdNet, x.avgPerDay, x.savedBy || ''])], `day-close-${dcDay.slice(0, 7)}.csv`); }
 
-// ================= EXPENSES =================
-let expFrom = null, expTo = null, expList = [];
-function rExp(){
-  expFrom = expFrom || today().slice(0, 8) + '01'; expTo = expTo || today();
-  $('v-exp').innerHTML = `<div class="card"><h3>Add expense</h3><div class="row">
-    <div class="field"><label>Date</label><input type="date" id="eDate" value="${today()}" max="${today()}"></div>
-    <div class="field"><label>Category</label><select id="eCat">${EXP_CATS.map(c => `<option>${c}</option>`).join('')}</select></div>
-    <div class="field"><label>Amount ₹</label><input type="number" id="eAmt" min="0" step="any"></div>
-    <div class="field"><label>Note</label><input id="eNote" maxlength="80"></div></div><div class="err" id="eErr" role="alert"></div><button class="btn" onclick="RD.saveExp()">Add expense</button></div>
-    <div class="card"><div class="toolbar"><div class="field"><label>From</label><input type="date" id="ef" value="${expFrom}" onchange="RD.expRange()"></div><div class="field"><label>To</label><input type="date" id="et" value="${expTo}" onchange="RD.expRange()"></div><div id="eTotal" style="margin-left:auto;font-family:Oswald;font-size:20px;"></div></div>
-    <div class="scroll"><table><thead><tr><th>Date</th><th>Category</th><th>Note</th><th class="num">Amount</th><th>By</th><th></th></tr></thead><tbody id="eBody"></tbody></table></div></div>`;
-  loadExp();
+// ================= PUB EXPENSES =================
+// Expense types live in pubSettings/expTypes; monthly ones (rent, CAM, ...) can be added for a month in one click.
+const EXP_DEFAULT_TYPES = [
+  { name: 'Lulu Mall rent', monthly: true, amount: 0 }, { name: 'CAM / maintenance charges', monthly: true, amount: 0 }, { name: 'Electricity', monthly: true, amount: 0 },
+  { name: 'Water', monthly: true, amount: 0 }, { name: 'Staff salaries', monthly: true, amount: 0 }, { name: 'Internet & phone', monthly: true, amount: 0 },
+  { name: 'Music licence (PPL / IPRS)', monthly: true, amount: 0 }, { name: 'Gas / LPG', monthly: false, amount: 0 }, { name: 'Groceries & vegetables', monthly: false, amount: 0 },
+  { name: 'Meat & seafood', monthly: false, amount: 0 }, { name: 'Cleaning & housekeeping', monthly: false, amount: 0 }, { name: 'Repairs & maintenance', monthly: false, amount: 0 },
+  { name: 'Glassware & supplies', monthly: false, amount: 0 }, { name: 'Marketing & promotions', monthly: false, amount: 0 }, { name: 'Licence & excise fees', monthly: false, amount: 0 },
+  { name: 'DJ / entertainment', monthly: false, amount: 0 }, { name: 'Staff food', monthly: false, amount: 0 }, { name: 'Transport', monthly: false, amount: 0 }, { name: 'Petty cash', monthly: false, amount: 0 }, { name: 'Other', monthly: false, amount: 0 }
+];
+const EXP_PAY = ['Cash', 'UPI', 'Card', 'Bank transfer', 'Cheque', 'Company account'];
+let expTypes = null, expMonth = null, expList = [], expDraft = null, expBill = null;
+async function expTypesLoad(){
+  if (expTypes) return expTypes;
+  try { const s = await getDoc(doc(db, 'pubSettings', 'expTypes')); expTypes = s.exists() && Array.isArray(s.data().types) && s.data().types.length ? s.data().types : EXP_DEFAULT_TYPES.map(t => ({ ...t })); }
+  catch(e){ expTypes = EXP_DEFAULT_TYPES.map(t => ({ ...t })); }
+  return expTypes;
 }
-function expRange(){ expFrom = $('ef').value; expTo = $('et').value; loadExp(); }
-async function loadExp(){
-  try{
-    const s = await getDocs(query(collection(db, 'pubExpenses'), where('date', '>=', expFrom), where('date', '<=', expTo)));
-    expList = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.date.localeCompare(a.date));
-    if (!$('eBody')) return;
-    $('eTotal').textContent = inr(expList.reduce((t, e) => t + e.amount, 0));
-    $('eBody').innerHTML = expList.length ? expList.map(e => `<tr><td>${fmtD(e.date)}</td><td>${esc(e.category)}</td><td>${esc(e.note || '')}</td><td class="num">${inr(e.amount)}</td><td>${esc(e.by || '')}</td><td><button class="btn sec sm" onclick="RD.delExp('${e.id}')">Delete</button></td></tr>`).join('') : '<tr><td colspan="6" class="muted">No expenses in this period.</td></tr>';
-  } catch(e){ console.error(e); }
+async function expTypesSave(){ await setDoc(doc(db, 'pubSettings', 'expTypes'), { types: expTypes, updatedBy: me.name, updatedAt: new Date().toISOString() }); }
+function expBlank(){ return { date: today(), category: '', name: '', amount: '', payMode: 'Bank transfer', vendor: '', billNo: '', note: '' }; }
+
+async function rExp(){
+  expMonth = expMonth || today().slice(0, 7); expDraft = expDraft || expBlank();
+  await expTypesLoad();
+  $('v-exp').innerHTML = `<div class="row" style="align-items:start;">
+    <div class="card"><h3>Upload a bill</h3><div class="small muted" style="margin-bottom:8px;">Photo or PDF of a bill or receipt. The amount, date, vendor and bill number are read into the form for you to check.</div>
+      <div class="field"><label>Bill (photo or PDF)</label><input type="file" id="xFile" accept="image/*,application/pdf"></div>
+      <button class="btn block" id="xReadBtn" onclick="RD.expRead()">Upload &amp; read bill</button><div class="small" id="xMsg" style="margin-top:6px;"></div></div>
+    <div class="card"><h3>Monthly fixed expenses · ${monthName(expMonth)}</h3><div id="xFixed" class="small muted">Loading…</div></div></div>
+    <div class="card" id="xFormCard"></div>
+    <div class="card"><div class="toolbar"><div class="field"><label>Month</label><input type="month" value="${expMonth}" max="${today().slice(0, 7)}" onchange="RD.expM(this.value)"></div>
+      <div id="xTotal" style="margin-left:auto;font-family:Oswald;font-size:22px;align-self:end;margin-bottom:10px;"></div></div>
+      <div id="xByType" style="margin-bottom:12px;"></div>
+      <div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th>Expense</th><th>Vendor / bill</th><th>Paid by</th><th class="num">Amount</th><th>By</th><th></th></tr></thead><tbody id="xBody"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody></table></div>
+      <div style="display:flex;gap:8px;margin-top:10px;"><button class="btn sec" onclick="RD.expCsv()">Download CSV</button><button class="btn sec" onclick="RD.expTypesForm()">Manage expense types</button></div></div>`;
+  expFormDraw(); expLoad();
 }
-async function saveExp(){
-  const err = $('eErr'), amt = Number($('eAmt').value), date = $('eDate').value; err.textContent = '';
-  if (!(amt > 0)){ err.textContent = 'Enter the amount.'; return; } if (!date){ err.textContent = 'Choose the date.'; return; }
-  try{ await setDoc(doc(collection(db, 'pubExpenses')), { date, category: $('eCat').value, amount: r2(amt), note: $('eNote').value.trim(), by: me.name, at: new Date().toISOString() }); $('eAmt').value = ''; $('eNote').value = ''; loadExp(); }
-  catch(e){ err.textContent = 'Could not save. Please try again.'; }
+function expM(v){ expMonth = v || today().slice(0, 7); rExp(); }
+function expFormDraw(){
+  const d = expDraft, h = $('xFormCard'); if (!h) return;
+  const types = expTypes.map(t => t.name); if (d.category && !types.includes(d.category)) types.push(d.category);
+  h.innerHTML = `<h3>${d.id ? 'Edit expense' : 'Add expense'}</h3>
+    <div class="row"><div class="field"><label>Date *</label><input type="date" id="xDate" value="${d.date}" max="${today()}"></div>
+      <div class="field"><label>Expense type *</label><select id="xCat" onchange="RD.expTypePick(this.value)"><option value="">— choose type —</option>${types.map(t => `<option ${t === d.category ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__new">➕ Add a new expense type…</option></select></div>
+      <div class="field"><label>Expense name *</label><input id="xName" value="${esc(d.name)}" placeholder="e.g. Lulu Mall rent – ${monthName(expMonth)}" maxlength="80"></div>
+      <div class="field"><label>Amount ₹ *</label><input type="number" id="xAmt" min="0" step="any" value="${d.amount}"></div></div>
+    <div class="row"><div class="field"><label>Paid by</label><select id="xPay">${EXP_PAY.map(p => `<option ${p === d.payMode ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
+      <div class="field"><label>Vendor / paid to</label><input id="xVendor" value="${esc(d.vendor)}" maxlength="60"></div>
+      <div class="field"><label>Bill / invoice no.</label><input id="xBillNo" value="${esc(d.billNo)}" maxlength="40"></div>
+      <div class="field"><label>Note</label><input id="xNote" value="${esc(d.note)}" maxlength="120"></div></div>
+    <div class="small" style="margin-bottom:8px;">${expBill ? `📎 Bill attached: ${esc(expBill.fileName)} (${Math.round(expBill.size / 1024)} KB) · <a href="#" style="color:var(--muted)" onclick="return RD.expBillOff()">remove</a>` : '<span class="muted">No bill attached. Use “Upload a bill” above to attach one.</span>'}</div>
+    <div class="err" id="xErr" role="alert"></div>
+    <div style="display:flex;gap:8px;"><button class="btn" id="xSave" onclick="RD.expSave()">${d.id ? 'Save changes' : 'Add expense'}</button>${d.id || d.name || d.amount ? `<button class="btn sec" onclick="RD.expClear()">Clear</button>` : ''}</div>`;
 }
-async function delExp(id){ if (!confirm('Delete this expense?')) return; try{ await deleteDoc(doc(db, 'pubExpenses', id)); loadExp(); } catch(e){ alert('Could not delete.'); } }
+function expGrab(){ const g = k => ($(k) || {}).value; Object.assign(expDraft, { date: g('xDate') || expDraft.date, category: g('xCat') === '__new' ? '' : (g('xCat') ?? expDraft.category), name: g('xName') ?? '', amount: g('xAmt') ?? '', payMode: g('xPay') || expDraft.payMode, vendor: g('xVendor') ?? '', billNo: g('xBillNo') ?? '', note: g('xNote') ?? '' }); }
+async function expTypePick(v){
+  expGrab();
+  if (v === '__new'){
+    const n = (prompt('Name of the new expense type (e.g. Pest control):') || '').trim().replace(/\s+/g, ' ');
+    if (n && !expTypes.some(t => t.name.toLowerCase() === n.toLowerCase())){ const monthly = confirm(`Is “${n}” a fixed monthly expense (like rent)?\nOK = Yes, Cancel = No`); expTypes.push({ name: n, monthly, amount: 0 }); try { await expTypesSave(); } catch(e){ alert('Could not save the new type.'); } }
+    expDraft.category = n || ''; expFormDraw(); expFixedDraw(); return;
+  }
+  expDraft.category = v;
+  const t = expTypes.find(x => x.name === v);
+  if (t && !expDraft.name) expDraft.name = t.monthly ? `${v} – ${monthName((expDraft.date || today()).slice(0, 7))}` : v;
+  if (t && t.monthly && t.amount && !expDraft.amount) expDraft.amount = t.amount;
+  expFormDraw();
+}
+function expClear(){ expDraft = expBlank(); expBill = null; expFormDraw(); }
+function expBillOff(){ expBill = null; expGrab(); expFormDraw(); return false; }
+async function expLoad(){
+  const first = expMonth + '-01', last = expMonth + '-31';
+  try { const s = await getDocs(query(collection(db, 'pubExpenses'), where('date', '>=', first), where('date', '<=', last))); expList = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.date.localeCompare(a.date) || String(b.at || '').localeCompare(String(a.at || ''))); }
+  catch(e){ console.error(e); if ($('xBody')) $('xBody').innerHTML = '<tr><td colspan="8" class="err">Could not load expenses.</td></tr>'; return; }
+  const tot = r2(expList.reduce((s, e) => s + (Number(e.amount) || 0), 0));
+  if ($('xTotal')) $('xTotal').textContent = `${monthName(expMonth)}: ${inr(tot)}`;
+  const by = {}; expList.forEach(e => by[e.category] = r2((by[e.category] || 0) + (Number(e.amount) || 0)));
+  if ($('xByType')) $('xByType').innerHTML = Object.keys(by).length ? `<div class="chips">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="chip" style="cursor:default">${esc(k)}: <b>${inr(v)}</b></span>`).join('')}</div>` : '';
+  if ($('xBody')) $('xBody').innerHTML = expList.length ? expList.map(e => `<tr><td>${fmtD(e.date)}</td><td>${esc(e.category)}${e.fixed ? ' <span class="badge">monthly</span>' : ''}</td><td>${esc(e.name || e.note || '')}${e.name && e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}</td>
+      <td>${esc(e.vendor || '')}${e.billNo ? `<div class="small muted">Bill ${esc(e.billNo)}</div>` : ''}</td><td>${esc(e.payMode || '')}</td><td class="num">${inr(e.amount)}</td><td>${esc(e.by || '')}</td>
+      <td style="white-space:nowrap;">${e.billId ? `<button class="btn sec sm" onclick="RD.expBillView('${e.billId}')">Bill</button> ` : ''}<button class="btn sec sm" onclick="RD.expEdit('${e.id}')">Edit</button> <button class="btn sec sm" onclick="RD.delExp('${e.id}')">Delete</button></td></tr>`).join('')
+    + `<tr style="font-weight:700;"><td colspan="5">Total · ${expList.length} expense${expList.length === 1 ? '' : 's'}</td><td class="num">${inr(tot)}</td><td colspan="2"></td></tr>`
+    : '<tr><td colspan="8" class="muted">No expenses in this month yet.</td></tr>';
+  expFixedDraw();
+}
+function expFixedDraw(){
+  const h = $('xFixed'); if (!h) return;
+  const fixed = expTypes.filter(t => t.monthly);
+  if (!fixed.length){ h.innerHTML = 'No monthly expense types. Tick “Monthly” for a type in “Manage expense types”.'; return; }
+  const done = t => expList.some(e => e.category === t.name);
+  const pending = fixed.filter(t => !done(t));
+  h.className = 'small';
+  h.innerHTML = `<table><tbody>${fixed.map(t => `<tr><td>${esc(t.name)}</td><td class="num">${t.amount ? inr(t.amount) : '<span class="muted">amount varies</span>'}</td><td>${done(t) ? '<span class="ok">✓ added</span>' : `<button class="btn sec sm" onclick="RD.expFixedOne('${esc(t.name).replace(/'/g, '&#39;')}')">Add</button>`}</td></tr>`).join('')}</tbody></table>
+    ${pending.filter(t => t.amount).length ? `<button class="btn sm" style="margin-top:8px;" onclick="RD.expFixedAll()">Add all ${pending.filter(t => t.amount).length} with a fixed amount for ${monthName(expMonth)}</button>` : ''}
+    <div class="muted" style="margin-top:6px;">Set the usual amounts in “Manage expense types”.</div>`;
+}
+function expFixedOne(name){
+  const t = expTypes.find(x => x.name === name); if (!t) return;
+  expDraft = { ...expBlank(), date: expMonth === today().slice(0, 7) ? today() : expMonth + '-01', category: t.name, name: `${t.name} – ${monthName(expMonth)}`, amount: t.amount || '', fixed: true };
+  expBill = null; expFormDraw(); $('xFormCard').scrollIntoView({ behavior: 'smooth' }); setTimeout(() => { const a = $('xAmt'); if (a && !t.amount) a.focus(); }, 300);
+}
+async function expFixedAll(){
+  const list = expTypes.filter(t => t.monthly && t.amount && !expList.some(e => e.category === t.name));
+  if (!list.length || !confirm(`Add ${list.length} monthly expense${list.length === 1 ? '' : 's'} for ${monthName(expMonth)}?\n\n${list.map(t => `${t.name}: ${inr(t.amount)}`).join('\n')}`)) return;
+  const date = expMonth === today().slice(0, 7) ? today() : expMonth + '-01', now = new Date().toISOString();
+  try { for (const t of list) await setDoc(doc(collection(db, 'pubExpenses')), { date, month: expMonth, category: t.name, name: `${t.name} – ${monthName(expMonth)}`, amount: r2(t.amount), payMode: 'Bank transfer', vendor: '', billNo: '', note: '', fixed: true, by: me.name, at: now }); expLoad(); }
+  catch(e){ alert('Could not add them all. Please try again.'); expLoad(); }
+}
+async function expSave(){
+  expGrab(); const d = expDraft, err = $('xErr'); err.textContent = '';
+  const amt = Number(d.amount);
+  if (!d.date) return err.textContent = 'Choose the date.';
+  if (!d.category) return err.textContent = 'Choose the expense type (or add a new type).';
+  if (String(d.name).trim().length < 2) return err.textContent = 'Enter the expense name.';
+  if (!(amt > 0)) return err.textContent = 'Enter the amount.';
+  const btn = $('xSave'); btn.disabled = true;
+  const now = new Date().toISOString(), data = { date: d.date, month: d.date.slice(0, 7), category: d.category, name: String(d.name).trim(), amount: r2(amt), payMode: d.payMode, vendor: String(d.vendor || '').trim(), billNo: String(d.billNo || '').trim(), note: String(d.note || '').trim(), fixed: !!d.fixed };
+  try {
+    const ref = d.id ? doc(db, 'pubExpenses', d.id) : doc(collection(db, 'pubExpenses'));
+    if (expBill){ const bref = doc(collection(db, 'pubExpenseBills')); await setDoc(bref, { expId: ref.id, fileName: expBill.fileName, mime: expBill.mime, data: expBill.data, size: expBill.size, by: me.name, at: now }); data.billId = bref.id; }
+    else if (d.billId) data.billId = d.billId;
+    if (d.id) await setDoc(ref, { ...data, by: d.by || me.name, at: d.at || now, editedBy: me.name, editedAt: now });
+    else await setDoc(ref, { ...data, source: d.source || 'manual', by: me.name, at: now });
+    if (d.category){ const t = expTypes.find(x => x.name === d.category); if (t && t.monthly && !t.amount){ t.amount = r2(amt); expTypesSave().catch(() => {}); } }   // remember the usual monthly amount
+    const m = data.month; expDraft = expBlank(); expBill = null; if ($('xFile')) $('xFile').value = ''; if ($('xMsg')) $('xMsg').textContent = '';
+    if (m !== expMonth){ expMonth = m; rExp(); } else { expFormDraw(); expLoad(); }
+  } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; btn.disabled = false; }
+}
+function expEdit(id){ const e = expList.find(x => x.id === id); if (!e) return; expDraft = { ...expBlank(), ...e, amount: e.amount, name: e.name || e.note || '' }; expBill = null; expFormDraw(); $('xFormCard').scrollIntoView({ behavior: 'smooth' }); }
+async function delExp(id){
+  const e = expList.find(x => x.id === id); if (!confirm(`Delete this expense${e ? ` (${e.name || e.category}, ${inr(e.amount)})` : ''}?`)) return;
+  try { await deleteDoc(doc(db, 'pubExpenses', id)); if (e && e.billId) await deleteDoc(doc(db, 'pubExpenseBills', e.billId)).catch(() => {}); expLoad(); } catch(x){ alert('Could not delete.'); }
+}
+async function expBillView(billId){
+  try { const s = await getDoc(doc(db, 'pubExpenseBills', billId)); if (!s.exists()) return alert('Bill not found.'); const b = s.data(); const w = window.open('', '_blank'); if (!w) return alert('Allow pop-ups to view bills.');
+    w.document.write(b.mime === 'application/pdf' ? `<title>${esc(b.fileName)}</title><iframe src="${b.data}" style="border:0;width:100%;height:100vh"></iframe>` : `<title>${esc(b.fileName)}</title><img src="${b.data}" style="max-width:100%">`); }
+  catch(e){ alert('Could not open the bill.'); }
+}
+function expCsv(){ csv([['Date', 'Type', 'Expense', 'Vendor', 'Bill no.', 'Paid by', 'Amount', 'Note', 'Monthly', 'Added by'], ...expList.map(e => [e.date, e.category, e.name || '', e.vendor || '', e.billNo || '', e.payMode || '', e.amount, e.note || '', e.fixed ? 'Yes' : '', e.by || ''])], `pub-expenses-${expMonth}.csv`); }
+function expTypesForm(){
+  openModal(`<h3>Expense types</h3><div class="small muted" style="margin:-6px 0 10px;">Tick “Monthly” for fixed expenses such as rent. Their usual amount is used by “Add all” each month.</div>
+    <div class="scroll" style="max-height:55vh;"><table><thead><tr><th>Type</th><th>Monthly</th><th class="num">Usual amount ₹</th><th></th></tr></thead><tbody>
+    ${expTypes.map((t, i) => `<tr><td><input value="${esc(t.name)}" onchange="RD.expTypeSet(${i},'name',this.value)"></td><td style="text-align:center"><input type="checkbox" style="width:auto" ${t.monthly ? 'checked' : ''} onchange="RD.expTypeSet(${i},'monthly',this.checked)"></td>
+      <td class="num"><input type="number" min="0" step="any" style="width:120px;text-align:right" value="${t.amount || ''}" onchange="RD.expTypeSet(${i},'amount',this.value)"></td><td><button class="btn sec sm" onclick="RD.expTypeDel(${i})">✕</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="align-items:end;margin-top:10px;"><div class="field"><label>New expense type</label><input id="xtNew" placeholder="e.g. Pest control"></div><div class="field"><label><input type="checkbox" id="xtMon" style="width:auto"> Monthly</label></div><div class="field"><button class="btn sec block" onclick="RD.expTypeAdd()">+ Add type</button></div></div>
+    <div class="err" id="xtErr"></div><div style="display:flex;gap:8px;"><button class="btn" onclick="RD.expTypesDone()">Save</button><button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
+}
+function expTypeSet(i, k, v){ const t = expTypes[i]; if (!t) return; t[k] = k === 'monthly' ? !!v : k === 'amount' ? (Number(v) || 0) : String(v).trim(); }
+function expTypeDel(i){ const t = expTypes[i]; if (t && confirm(`Remove the type “${t.name}”? Expenses already saved keep their type.`)){ expTypes.splice(i, 1); expTypesForm(); } }
+function expTypeAdd(){ const n = $('xtNew').value.trim().replace(/\s+/g, ' '); if (!n) return; if (expTypes.some(t => t.name.toLowerCase() === n.toLowerCase())){ $('xtErr').textContent = 'That type already exists.'; return; } expTypes.push({ name: n, monthly: $('xtMon').checked, amount: 0 }); expTypesForm(); }
+async function expTypesDone(){ expTypes = expTypes.filter(t => t.name); try { await expTypesSave(); closeModal(); rExp(); } catch(e){ $('xtErr').textContent = 'Could not save.'; } }
+
+// ----- reading a bill -----
+function billParse(text){
+  const lines = String(text).split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean), out = {};
+  const money = l => (l.match(/\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+\.\d{1,2}|\d{2,7}/g) || []).map(x => Number(x.replace(/,/g, ''))).filter(v => v > 0 && v < 10000000);
+  const LBL = [/grand\s*total/i, /net\s*(amount|payable|total)/i, /total\s*(amount|payable|due|bill)/i, /amount\s*(payable|due|paid)/i, /bill\s*amount/i, /balance\s*due/i, /^\s*total\b/i, /\btotal\b/i];
+  for (const re of LBL){ const hits = lines.filter(l => re.test(l) && !/sub\s*total|total\s*(qty|items?|quantity|discount|tax\b|gst)/i.test(l)); for (const l of hits.reverse()){ const v = money(l.slice(l.search(re))); if (v.length){ out.amount = v[v.length - 1]; break; } } if (out.amount) break; }
+  if (!out.amount){ const all = lines.flatMap(money).filter(v => v < 1000000 && !(v > 1900 && v < 2100 && Number.isInteger(v))); if (all.length) out.amount = Math.max(...all); }
+  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }, now = today();
+  const mk = (y, m, d) => { y = Number(y); if (y < 100) y += 2000; m = Number(m); d = Number(d); if (!(y > 2015 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null; const s = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; return s <= now ? s : null; };
+  const dl = lines.find(l => /date|dt\b|dated/i.test(l)) || '', scan = [dl, ...lines];
+  for (const l of scan){
+    let m = l.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/); if (m && (out.date = mk(m[3], m[2], m[1]))) break;
+    m = l.match(/(\d{1,2})[\s\-]*([A-Za-z]{3})[a-z]*[\s\-,]*(\d{2,4})/); if (m && MON[m[2].toLowerCase()] && (out.date = mk(m[3], MON[m[2].toLowerCase()], m[1]))) break;
+    m = l.match(/(\d{4})-(\d{2})-(\d{2})/); if (m && (out.date = mk(m[1], m[2], m[3]))) break;
+  }
+  const bn = text.match(/(?:invoice|bill|receipt|inv)\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]{2,24})/i); if (bn) out.billNo = bn[1];
+  const v = lines.slice(0, 6).find(l => /[A-Za-z]{3}/.test(l) && !/tax\s*invoice|invoice|receipt|bill\b|gstin|phone|ph\b|mobile|date|www|@/i.test(l));
+  if (v) out.vendor = v.replace(/[^A-Za-z0-9&.,'\- ]/g, '').trim().slice(0, 60);
+  const T = text.toLowerCase(), G = [[/lulu|mall\s*rent|\brent\b|lease|licen[cs]e\s*fee.*mall/, 'Lulu Mall rent'], [/\bcam\b|common\s*area|maintenance\s*charges/, 'CAM / maintenance charges'], [/electric|tsspdcl|tsnpdcl|kwh|units\s*consumed|power/, 'Electricity'],
+    [/water\s*(bill|supply|board)|hmwssb|tanker/, 'Water'], [/airtel|jio|act\s*fibernet|broadband|internet|vodafone|\bvi\b/, 'Internet & phone'], [/\blpg\b|cylinder|indane|bharat\s*gas|hp\s*gas|\bgas\b/, 'Gas / LPG'],
+    [/vegetable|kirana|grocer|provision|dmart|reliance\s*fresh|more\s*retail/, 'Groceries & vegetables'], [/chicken|mutton|meat|fish|prawn|seafood|licious/, 'Meat & seafood'], [/clean|housekeep|detergent|phenyl|tissue/, 'Cleaning & housekeeping'],
+    [/repair|service\s*charge|plumb|electrician|carpenter|ac\s*service/, 'Repairs & maintenance'], [/glass|crockery|napkin|straw|disposable/, 'Glassware & supplies'], [/print|flex|banner|advert|promotion|instagram|ads\b/, 'Marketing & promotions'],
+    [/excise|licen[cs]e|fssai|permit/, 'Licence & excise fees'], [/\bdj\b|band|artist|performance|sound/, 'DJ / entertainment'], [/ppl|iprs|novex|music\s*licen/, 'Music licence (PPL / IPRS)'], [/uber|ola|rapido|transport|freight|courier|porter/, 'Transport']];
+  for (const [re, t] of G){ if (re.test(T)){ out.category = t; break; } }
+  return out;
+}
+async function expRead(){
+  const f = ($('xFile') || {}).files && $('xFile').files[0], msg = $('xMsg'), btn = $('xReadBtn');
+  const say = t => { msg.className = 'small muted'; msg.textContent = t; };
+  if (!f){ msg.className = 'err'; msg.textContent = 'Choose the bill photo or PDF first.'; return; }
+  btn.disabled = true;
+  try {
+    let stored = null; try { stored = await fileToStored(f); } catch(e){ if (e.message === 'PDF_BIG') say('The PDF is larger than 700 KB, so it will be read but not attached.'); }
+    const texts = await icdcText(f, say, 'bill'), got = {};
+    texts.forEach(t => { const g = billParse(t); Object.keys(g).forEach(k => { if (got[k] == null) got[k] = g[k]; }); });
+    expGrab();
+    const type = got.category && expTypes.some(t => t.name === got.category) ? got.category : (expDraft.category || '');
+    expDraft = { ...expDraft, date: got.date || expDraft.date || today(), category: type, amount: got.amount ?? expDraft.amount, vendor: got.vendor || expDraft.vendor, billNo: got.billNo || expDraft.billNo, source: 'bill' };
+    if (!expDraft.name) expDraft.name = type ? (expTypes.find(t => t.name === type) || {}).monthly ? `${type} – ${monthName(expDraft.date.slice(0, 7))}` : `${type}${got.vendor ? ' – ' + got.vendor : ''}` : (got.vendor || '');
+    if (stored) expBill = { fileName: f.name, ...stored };
+    expFormDraw();
+    const n = ['amount', 'date', 'vendor', 'billNo', 'category'].filter(k => got[k] != null).length;
+    msg.className = n ? 'small ok' : 'err';
+    msg.textContent = n ? `✓ Read: ${[got.amount != null ? 'amount ' + inr(got.amount) : '', got.date ? 'date ' + fmtD(got.date) : '', got.vendor ? 'vendor' : '', got.billNo ? 'bill number' : '', got.category ? 'type' : ''].filter(Boolean).join(', ')}. Check the form below, then click Add expense.` : 'Could not read the bill. Type the details in the form below (the bill is still attached).';
+    $('xFormCard').scrollIntoView({ behavior: 'smooth' });
+  } catch(e){ console.error(e); msg.className = 'err'; msg.textContent = 'Could not read this file.'; }
+  finally { btn.disabled = false; }
+}
 
 // ================= REPORTS =================
 let repFrom = null, repTo = null, repData = null;
@@ -2222,8 +2496,8 @@ async function publishMenu(){
 }
 
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
-  invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expRange, saveExp, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
-Object.assign(window.RD, { hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
+  invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
+Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
   offerFor, offerSet, offerFill, offerPreview, offerShare, offerPdf, offerPrint, offerWa, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
 Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
 </script>
