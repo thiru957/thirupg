@@ -55,6 +55,7 @@ nav.tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;border-bottom:1px
 nav.tabs button{background:none;border:0;color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;white-space:nowrap;font-family:Oswald,sans-serif;letter-spacing:.06em;text-transform:uppercase;font-size:14px}
 nav.tabs button.on{background:var(--amber);color:#111}
 main{padding:16px;max-width:1300px;margin:0 auto}
+@media (max-width:600px){header.top{flex-wrap:wrap;row-gap:6px}header.top .who{margin-left:0;width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}nav.tabs{top:96px}}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .stat small{color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11.5px}
@@ -579,16 +580,17 @@ async function saveAdj(id){
 let purchFrom = null, purchTo = null, purchList = [];
 async function rPurch(){
   purchFrom = purchFrom || addDays(today(), -30); purchTo = purchTo || today();
-  $('v-purch').innerHTML = `<div class="card"><h3>Receive stock</h3>
+  $('v-purch').innerHTML = icdcCard() + `<div class="card"><h3>Receive stock (one item)</h3>
     <div class="row"><div class="field"><label>Date</label><input type="date" id="pDate" value="${today()}" max="${today()}"></div>
       <div class="field"><label>Item *</label><select id="pItem" onchange="RD.purchUnit()">${items.filter(i => i.track).map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
       <div class="field"><label>Quantity <span id="pU"></span></label><input id="pQty" type="number" min="0" step="any"></div>
       <div class="field"><label>Total cost ₹</label><input id="pCost" type="number" min="0" step="any"></div></div>
     <div class="row"><div class="field"><label>Supplier / depot</label><input id="pSup" maxlength="60"></div><div class="field"><label>Invoice no.</label><input id="pInv" maxlength="30"></div></div>
     <div class="err" id="pErr" role="alert"></div><button class="btn" onclick="RD.savePurch()">Add to stock</button></div>
-    <div class="card"><div class="toolbar"><div class="field"><label>From</label><input type="date" id="pf" value="${purchFrom}" onchange="RD.purchRange()"></div><div class="field"><label>To</label><input type="date" id="pt" value="${purchTo}" onchange="RD.purchRange()"></div></div>
-    <div class="scroll"><table><thead><tr><th>Date</th><th>Item</th><th class="num">Qty</th><th class="num">Cost</th><th>Supplier</th><th>Invoice</th></tr></thead><tbody id="pBody"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></div>`;
-  purchUnit(); loadPurch();
+    <div class="card"><div class="toolbar"><div class="field"><label>From</label><input type="date" id="pf" value="${purchFrom}" onchange="RD.purchRange()"></div><div class="field"><label>To</label><input type="date" id="pt" value="${purchTo}" onchange="RD.purchRange()"></div>
+    <button class="btn sec" style="margin-left:auto;align-self:end;" onclick="RD.purchCsv()">Download CSV</button></div>
+    <div class="scroll"><table><thead><tr><th>Purchase date</th><th>Item</th><th class="num">Qty</th><th class="num">Actual cost</th><th class="num">Proportion value</th><th class="num">Total cost</th><th>Supplier</th><th>Invoice</th></tr></thead><tbody id="pBody"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody></table></div></div>`;
+  purchUnit(); loadPurch(); icdcDraw();
 }
 function purchUnit(){ const it = byId(($('pItem') || {}).value); if (it && $('pU')) $('pU').textContent = isSpirit(it) ? '(bottles)' : '(units)'; }
 function purchRange(){ purchFrom = $('pf').value; purchTo = $('pt').value; loadPurch(); }
@@ -596,8 +598,14 @@ async function loadPurch(){
   try{
     const s = await getDocs(query(collection(db, 'pubPurchases'), where('date', '>=', purchFrom), where('date', '<=', purchTo)));
     purchList = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.date.localeCompare(a.date));
-    if ($('pBody')) $('pBody').innerHTML = purchList.length ? purchList.map(p => `<tr><td>${fmtD(p.date)}</td><td>${esc(p.name)}</td><td class="num">${p.qty}</td><td class="num">${inr(p.cost)}</td><td>${esc(p.supplier || '')}</td><td>${esc(p.invoice || '')}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No stock received in this period.</td></tr>';
-  } catch(e){ console.error(e); if ($('pBody')) $('pBody').innerHTML = '<tr><td colspan="6" class="err">Could not load.</td></tr>'; }
+    const act = p => p.actualCost != null ? p.actualCost : p.cost, prop = p => p.propValue || 0;
+    const T = purchList.reduce((t, p) => ({ q: t.q + (Number(p.qty) || 0), a: r2(t.a + act(p)), pr: r2(t.pr + prop(p)), c: r2(t.c + (p.cost || 0)) }), { q: 0, a: 0, pr: 0, c: 0 });
+    if ($('pBody')) $('pBody').innerHTML = purchList.length ? purchList.map(p => `<tr><td>${fmtD(p.date)}</td><td>${esc(p.name)}</td><td class="num">${p.qty}</td><td class="num">${inr(act(p))}</td><td class="num">${inr(prop(p))}</td><td class="num">${inr(p.cost)}</td><td>${esc(p.supplier || '')}</td><td>${esc(p.invoice || '')}</td></tr>`).join('')
+      + `<tr style="font-weight:700;"><td colspan="2">Total items value</td><td class="num">${T.q}</td><td class="num">${inr(T.a)}</td><td class="num">${inr(T.pr)}</td><td class="num">${inr(T.c)}</td><td colspan="2"></td></tr>` : '<tr><td colspan="8" class="muted">No stock received in this period.</td></tr>';
+  } catch(e){ console.error(e); if ($('pBody')) $('pBody').innerHTML = '<tr><td colspan="8" class="err">Could not load.</td></tr>'; }
+}
+function purchCsv(){
+  csv([['Purchase date', 'Item', 'Qty', 'Actual cost', 'Proportion value', 'Total cost', 'Supplier', 'Invoice'], ...purchList.map(p => [p.date, p.name, p.qty, p.actualCost != null ? p.actualCost : p.cost, p.propValue || 0, p.cost, p.supplier || '', p.invoice || ''])], `stock-in-${purchFrom}-to-${purchTo}.csv`);
 }
 async function savePurch(){
   const err = $('pErr'); err.textContent = '';
@@ -608,11 +616,410 @@ async function savePurch(){
     await runTransaction(db, async tx => {
       const ref = doc(db, 'pubItems', id), s = await tx.get(ref);
       tx.update(ref, { stock: r2((s.data().stock || 0) + add), ...(cost && qty ? { cost: r2(cost / qty) } : {}) });
-      tx.set(doc(collection(db, 'pubPurchases')), { date, itemId: id, name: it.name, qty, cost, supplier: $('pSup').value.trim(), invoice: $('pInv').value.trim(), by: me.name, at: new Date().toISOString() });
+      tx.set(doc(collection(db, 'pubPurchases')), { date, itemId: id, name: it.name, qty, cost, actualCost: cost, propValue: 0, supplier: $('pSup').value.trim(), invoice: $('pInv').value.trim(), by: me.name, at: new Date().toISOString() });
       tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: add, reason: 'purchase', by: me.name, at: new Date().toISOString() });
     });
     $('pQty').value = ''; $('pCost').value = ''; $('pInv').value = ''; loadPurch();
   } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; }
+}
+
+// ICDC (Telangana IML depot) invoice reader: turns OCR / PDF text into rows.
+// Pure function, no DOM: parseIcdc(text) -> { date, invoiceNo, supplier, rows:[...], charges:{...}, salesValue, invoiceValue, totalBottles, notes:[] }
+function parseIcdc(text){
+  const notes = [];
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+  // "25.101.00" / "1,000.17" / "6.007" / "35,852 67" -> number
+  function toNum(s){
+    s = String(s).replace(/[oO]/g, '0').replace(/[lI|]/g, '1').replace(/\s+/g, ' ').trim();
+    let m = s.match(/^([\d.,]*\d)[.,](\d{2})$/);
+    if (m) return Number(m[1].replace(/[.,]/g, '') + '.' + m[2]);
+    m = s.match(/^([\d,]*\d) (\d{2})$/);                    // "35,852 67" (space instead of the decimal point)
+    if (m) return Number(m[1].replace(/,/g, '') + '.' + m[2]);
+    return Number(s.replace(/[.,]/g, ''));
+  }
+  function moneyTokens(line){
+    const out = [];
+    const re = /\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?!\d)|\d+[.,]\d{2}(?!\d)/g;
+    let m; while ((m = re.exec(line))) out.push({ v: toNum(m[0]), raw: m[0], idx: m.index });
+    return out;
+  }
+  // amount after a label anywhere in the text (same line, or the next line)
+  function labelled(re, allowNext = true, min = 1, skip = null){
+    for (let i = 0; i < lines.length; i++){
+      const m = lines[i].match(re); if (!m || (skip && skip.test(lines[i]))) continue;
+      const after = lines[i].slice(m.index + m[0].length);
+      let t = moneyTokens(after);
+      if (!t.length){ const sp = after.match(/(\d[\d,]*)\s(\d{2})\b/); if (sp) t = [{ v: toNum(sp[0]) }]; }
+      if (!t.length && allowNext && lines[i + 1]) t = moneyTokens(lines[i + 1]);
+      t = t.filter(x => x.v >= min);
+      if (t.length) return t[0].v;
+    }
+    return null;
+  }
+
+  // ---------- header ----------
+  const MON = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+  let date = null;
+  const dateFrom = s => {
+    const m = s.match(/(\d{1,2})\s*[-\/ .]\s*([A-Za-z]{3})[a-z]*\s*[-\/ .]\s*(\d{2,4})/);
+    if (!m || !MON[m[2].toLowerCase()]) return null;
+    let y = m[3]; if (y.length === 2) y = '20' + y;
+    let yy = Number(y); const now = new Date().getFullYear();
+    if (yy < 2015 || yy > now + 1) yy = now;                 // OCR noise in the year ("2926")
+    let d = Number(m[1]); if (d < 1 || d > 31) return null;
+    return `${yy}-${String(MON[m[2].toLowerCase()]).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+  for (const re of [/invoice\s*date/i, /time\s*of\s*delivery/i, /generation\s*time/i]){
+    const l = lines.find(x => re.test(x)); if (!l) continue;
+    date = dateFrom(l.slice(l.search(re))); if (date) break;
+  }
+  if (!date){ for (const l of lines){ date = dateFrom(l); if (date) break; } }
+  if (!date) notes.push('Invoice date not found: please choose it.');
+
+  let invoiceNo = '';
+  const icdc = text.match(/ICDC\s*[O0]?\s*(\d{12,18})/i) || text.match(/\b(0\d{14,17})\b/);
+  if (icdc) invoiceNo = 'ICDC' + icdc[1].replace(/^ICDC/i, '');
+  const tp = text.match(/T\.?\s*P\.?\s*Number[:\s]*([A-Z0-9]{8,})/i);
+  const depot = text.match(/IML\s*DEPOT\s*:?\s*([A-Za-z .\-]+?)(?:\s{2,}|$|\n)/i);
+  const supplier = depot && /depot/i.test(depot[1]) ? ('IML ' + depot[1].trim()).replace(/\s+/g, ' ') : 'IML Depot';
+
+  // ---------- item rows ----------
+  const SIZES = [90, 180, 275, 330, 375, 500, 650, 700, 750, 1000, 2000];
+  const packRe = /(\d{1,2})?\s*[\/|lI1]\s*(\d{3,4})\s*m/i;
+  const itemIdx = [];
+  lines.forEach((l, i) => {
+    if (/size|pack\s*qty/i.test(l)) return;
+    const m = l.match(packRe) || l.match(/(\d)?\d*?(7[5-6]0|375|180|1000|650|330|500)\s*m[l1ij)]/i);
+    if (!m) return;
+    const ml = SIZES.reduce((a, b) => Math.abs(b - Number(m[2])) < Math.abs(a - Number(m[2])) ? b : a);
+    if (Math.abs(ml - Number(m[2])) <= 15) itemIdx.push(i);
+  });
+  const NOISE = new Set(['IML','ML','ME','MI','MJ','DUTY','PAID','PAIG','PAG','OUTY','RC','IM','TA','UE','SI','EE','SE','OE','EG','OR','AT','NE','PY','SS','AA','AE','OY','JO','OS','ESL','SOS','HEE','SEES','AIE','SAC','SL','AY','BI','LOS','ISELEC','SAAL','PRS','TT','LE','CE','DE','ED']);
+  const capsWords = l => (l.match(/[A-Z][A-Z']+/g) || []).filter(w => w.length >= 2 && !NOISE.has(w.replace(/'/g, '')));
+  const intsOf = s => (s.replace(/[oO]/g, '0').match(/(?<![\d.,])\d{1,3}(?![\d.,]*\d{2}\b)(?![\d])/g) || []).map(Number);
+  const rows = [];
+  itemIdx.forEach((li, k) => {
+    const start = k === 0 ? Math.max(0, li - 2) : itemIdx[k - 1] + 1;
+    const win = lines.slice(start, li + 1), line = lines[li];
+    let pm = line.match(packRe); const pIdx = pm ? line.search(packRe) : line.search(/(7[5-6]0|375|180|1000|650|330|500)\s*m/i);
+    let pack = pm && pm[1] ? Number(pm[1]) : 12; if (![6, 12, 24, 48].includes(pack)) pack = 12;
+    let mlRaw = pm ? Number(pm[2]) : 750; const ml = SIZES.reduce((a, b) => Math.abs(b - mlRaw) < Math.abs(a - mlRaw) ? b : a);
+    // ----- name
+    const before = line.slice(0, pIdx);
+    let words = [];
+    win.slice(0, -1).forEach(l => { const w = capsWords(l); if (w.filter(x => x.length >= 4).length >= 2) words.push(...w); });
+    words.push(...capsWords(before));
+    let name = words.join(' ').replace(/\s+/g, ' ').trim();
+    if (!name) name = before.replace(/[^A-Za-z' ]+/g, ' ').trim().toUpperCase();
+    const codeM = win.join(' ').replace(/[oO](?=\d)|(?<=\d)[oO]/g, '0').match(/(?:^|\s|\|)(\d{4})(?=\s)/);
+    // ----- numbers
+    const money = win.flatMap(moneyTokens).map(t => t.v).filter(v => v > 0);
+    const lineMoney = moneyTokens(line.slice(pIdx)).map(t => t.v);
+    const afterPack = line.slice(pIdx + (pm ? pm[0].length : 0));
+    const firstMoney = afterPack.search(/\d[\d.,]*[.,]\d{2}(?!\d)/);
+    const ints = intsOf(firstMoney >= 0 ? afterPack.slice(0, firstMoney) : afterPack).filter(n => n <= 999);
+    const loose = (win.join(' ').match(/\d{1,2}[.,]\d{3}[.,]00|\d{4,5}[.,]00|\b\d{4,6}00(?=\/|\b)/g) || []).map(s => /^\d+$/.test(s) ? Number(s.slice(0, -2)) : toNum(s)).filter(v => v >= 600 && v < 200000);
+    const near = (a, b, t) => Math.abs(a - b) <= t;
+    let caseRate = null, btl = null, qty = null, total = null, ok = false;
+    const caseCands = [...money.filter(v => v >= 600 && near(v, Math.round(v), 0.001)), ...loose];
+    for (const c of caseCands){
+      const b = r2(c / pack);
+      const t = money.find(v => !near(v, c, 0.01) && !near(v, b, 0.02) && (() => { const q = Math.round(v * pack / c); return q >= 1 && q <= 999 && near(v, r2(c * q / pack), 0.06); })());
+      if (t != null || money.some(v => near(v, b, 0.02))){ caseRate = c; btl = b; if (t != null){ total = t; qty = Math.round(t * pack / c); } break; }
+    }
+    if (!btl){
+      // a bottle rate b and a line total t = b x q (q from the qty column when we have it)
+      const qHint = ints.length ? ints[ints.length - 1] + (ints.length >= 2 ? ints[ints.length - 2] * pack : 0) : null;
+      outer: for (const b of money){ if (b < 50) continue;
+        for (const t of money){ if (t <= b) continue; const q = Math.round(t / b);
+          if (q >= 2 && q <= 999 && near(t, b * q, 0.06) && (qHint == null || q === qHint)){ btl = b; total = t; qty = q; caseRate = r2(b * pack); break outer; } } }
+      if (!btl && qHint && lineMoney.length){
+        total = Math.max(...lineMoney); btl = r2(total / qHint); qty = qHint; caseRate = r2(btl * pack);
+        const conf = money.some(v => near(v, btl, 0.02));
+        ok = conf;
+      } else if (btl) ok = true;
+    } else ok = total != null;
+    if (btl && qty == null && ints.length){ const b = ints[ints.length - 1], c = ints.length >= 2 ? ints[ints.length - 2] : 0; qty = c * pack + b; if (qty >= 1){ total = r2(caseRate * qty / pack); ok = false; } else qty = null; }
+    if (btl && qty == null && money.filter(v => near(v, btl, 0.02)).length >= 2){ qty = 1; total = btl; ok = true; }
+    rows.push({ code: codeM ? codeM[1] : '', name: name || `Item ${k + 1}`, pack, ml, caseRate, btlRate: btl, qty, total, ok: !!(ok && qty && total) });
+  });
+
+  // ---------- footer ----------
+  const salesValueOcr = labelled(/sales\s*val\w*\s*[:.]?/i, true, 100);
+  const roundOff = labelled(/round\w*\s*o\w*\s*[:.,]?/i, true, 0);
+  const invoiceValue = labelled(/invoice\s*value\s*[:.]?/i, true, 100, /less|this|tis/i) ?? labelled(/invoic\w*\s*$/i, true, 100);
+  let salesValue = salesValueOcr;
+  if (invoiceValue != null && roundOff != null){
+    const derived = r2(invoiceValue - roundOff);
+    if (salesValue == null || Math.abs(salesValue - derived) > 0.05) salesValue = derived;  // trust Invoice - Rounding when they disagree
+  }
+  const bpf = labelled(/privilege\s*fee[^:]*[:.]?/i, true, 10);
+  const cess = labelled(/excise\s*[cg]ess\s*[:|.]?/i, true, 10);
+  const tcs = (() => { const l = lines.find(x => /TCS/i.test(x)); if (!l) return null; const t = moneyTokens(l.replace(/\(\s*\d+[.,]\d+\s*%\s*\)/, '')); if (t.length) return t[0].v; const m = l.match(/(\d{3,6})\s*$/); return m ? Number(m[1].slice(0, -2) + '.' + m[1].slice(-2)) : null; })();
+  const totM = text.match(/Total\s*\(?\s*Approved[\s\S]{0,80}?(\d+)\s*\/\s*(\d+)\s*\|?\s*$/im);
+  let totalBottles = null;
+  { const m = text.match(/\b0\s*\/\s*(\d{1,4})\b(?![\s\S]*\b0\s*\/\s*\d{2,4}\b[\s\S]*Quantity)/); }
+  const qtyLine = lines.find(l => /Total\s*\(?Approved|Approved/i.test(l));
+  if (qtyLine){ const all = [...qtyLine.matchAll(/(\d{1,3})\s*[\/7]\s*(\d{1,4})/g)]; if (all.length) totalBottles = Number(all[all.length - 1][2]); }
+
+  // ---------- fill one unknown row from the invoice total ----------
+  const unknown = rows.filter(r => !r.ok);
+  if (salesValue != null && unknown.length === 1 && unknown[0].btlRate){
+    const known = r2(rows.filter(r => r.ok).reduce((s, r) => s + r.total, 0));
+    const u = unknown[0], rest = r2(salesValue - known), q = Math.round(rest / u.btlRate);
+    if (q >= 1 && Math.abs(rest - r2(u.caseRate * q / u.pack)) <= 0.06){ u.qty = q; u.total = r2(u.caseRate * q / u.pack); u.ok = true; u.solved = true; }
+  }
+  if (totalBottles != null && unknown.length === 1 && !unknown[0].ok && unknown[0].btlRate){
+    const u = unknown[0], q = totalBottles - rows.filter(r => r.ok).reduce((s, r) => s + r.qty, 0);
+    if (q >= 1){ u.qty = q; u.total = r2(u.caseRate * q / u.pack); u.ok = true; u.solved = true; }
+  }
+
+  const sumRows = r2(rows.reduce((s, r) => s + (r.total || 0), 0));
+  if (salesValue != null && Math.abs(sumRows - salesValue) > 0.1) notes.push(`Item totals add up to ${sumRows.toFixed(2)} but the invoice Sales Value is ${salesValue.toFixed(2)}. Check the highlighted rows.`);
+  if (!rows.length) notes.push('No item rows were found. Try a sharper, straight photo or the PDF.');
+  return { date, invoiceNo, tp: tp ? tp[1] : '', supplier, rows, salesValue, invoiceValue, totalBottles,
+           charges: { roundOff, bpf, cess, tcs }, notes };
+}
+
+// ================= STOCK IN: read an ICDC invoice (PDF or photo) =================
+let icdc = null;                       // the invoice being reviewed
+const ICDC_CHARGES = [['roundOff', 'Rounding off'], ['bpf', 'Bar Privilege Fee'], ['cess', 'Special Excise Cess'], ['tcs', 'TCS'], ['other', 'Other charges']];
+function loadScript(src){
+  return new Promise((ok, bad) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Could not load ' + src)); document.head.appendChild(s);
+  });
+}
+const icdcMemo = (() => { try { return JSON.parse(localStorage.getItem('tp_icdc_memo') || '{}'); } catch(e){ return {}; } })();
+function icdcRemember(){ try { localStorage.setItem('tp_icdc_memo', JSON.stringify(icdcMemo)); } catch(e){} }
+function icdcKey(s){ return String(s || '').toUpperCase().replace(/[^A-Z]/g, ''); }
+function icdcSim(a, b){
+  a = icdcKey(a); b = icdcKey(b); if (!a || !b) return 0; if (a === b) return 1;
+  const bg = s => { const m = new Map(); for (let i = 0; i < s.length - 1; i++){ const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const A = bg(a), B = bg(b); let hit = 0; A.forEach((n, k) => { hit += Math.min(n, B.get(k) || 0); });
+  return 2 * hit / Math.max(1, (a.length - 1) + (b.length - 1));
+}
+function icdcMatch(row){
+  if (row.code && icdcMemo['c' + row.code] && byId(icdcMemo['c' + row.code])) return icdcMemo['c' + row.code];
+  const nk = 'n' + icdcKey(row.name).slice(0, 18); if (icdcMemo[nk] && byId(icdcMemo[nk])) return icdcMemo[nk];
+  let best = null, score = 0;
+  const rowWords = new Set(String(row.name || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 3));
+  items.filter(i => i.track).forEach(i => {
+    const words = String(i.name + ' ' + (i.brand || '')).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^\d+$/.test(w));
+    const contain = words.length ? words.filter(w => rowWords.has(w)).length / words.length : 0;
+    const s = Math.max(icdcSim(row.name, i.name), icdcSim(row.name, (i.brand || '') + ' ' + i.name), icdcSim(row.name, i.name + ' ' + (i.brand || '')), contain >= 0.99 ? 0.9 : contain * 0.75);
+    if (s > score){ score = s; best = i.id; } });
+  return score >= 0.42 ? best : '';
+}
+
+function icdcCard(){
+  return `<div class="card"><h3>Upload invoice (PDF or photo)</h3>
+    <div class="muted small" style="margin-bottom:10px;">Upload the depot ICDC invoice. The items, quantities and costs are read into a table for you to check before anything is added to stock. A PDF reads best. For a photo: lay the paper flat, fill the frame, avoid shadows.</div>
+    <div class="row" style="align-items:end;"><div class="field"><label>PDF or photo</label><input type="file" id="icdcFile" accept="application/pdf,image/*"></div>
+      <div class="field"><button class="btn block" id="icdcBtn" onclick="RD.icdcRead()">Upload &amp; read invoice</button></div></div>
+    <div class="small" id="icdcMsg"></div></div>
+    <div id="icdcReview"></div>`;
+}
+
+async function icdcText(file, say){
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (isPdf){
+    say('Opening the PDF…');
+    await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+    const pdfjs = window.pdfjsLib; pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    let out = '';
+    for (let p = 1; p <= Math.min(pdf.numPages, 3); p++){
+      const page = await pdf.getPage(p), tc = await page.getTextContent();
+      const rows = [];
+      tc.items.forEach(it => { if (!it.str.trim()) return; const y = it.transform[5], x = it.transform[4]; let r = rows.find(r => Math.abs(r.y - y) < 3.5); if (!r){ r = { y, parts: [] }; rows.push(r); } r.parts.push({ x, s: it.str }); });
+      rows.sort((a, b) => b.y - a.y).forEach(r => { out += r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join(' ') + '\n'; });
+    }
+    if (out.replace(/\s/g, '').length > 150) return out;
+    say('This PDF is a scanned picture. Reading it as an image…');
+    const page = await pdf.getPage(1), vp = page.getViewport({ scale: 2.5 }), c = document.createElement('canvas');
+    c.width = vp.width; c.height = vp.height; await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    return icdcOcr(c, say);
+  }
+  say('Preparing the photo…');
+  const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('img')); i.src = URL.createObjectURL(file); });
+  const scale = Math.min(2.2, 2600 / Math.max(img.width, img.height)), w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+  // even out shadows: divide by a blurred copy of the page
+  const sm = document.createElement('canvas'); sm.width = Math.max(8, Math.round(w / 28)); sm.height = Math.max(8, Math.round(h / 28));
+  const sg = sm.getContext('2d'); sg.imageSmoothingEnabled = true; sg.drawImage(c, 0, 0, sm.width, sm.height);
+  const bgc = document.createElement('canvas'); bgc.width = w; bgc.height = h; const bgg = bgc.getContext('2d'); bgg.imageSmoothingEnabled = true; bgg.filter = 'blur(6px)'; bgg.drawImage(sm, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), b = bgg.getImageData(0, 0, w, h).data, p = d.data;
+  for (let i = 0; i < p.length; i += 4){
+    const gray = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2], bg = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    const v = Math.max(0, Math.min(255, gray / (bg + 1) * 235)); p[i] = p[i + 1] = p[i + 2] = v;
+  }
+  g.putImageData(d, 0, 0);
+  return icdcOcr(c, say);
+}
+async function icdcOcr(canvas, say){
+  say('Loading the text reader (first time takes a little longer)…');
+  await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading the invoice… ${Math.round(m.progress * 100)}%`); } });
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+    const { data } = await worker.recognize(canvas);
+    return data.text;
+  } finally { worker.terminate(); }
+}
+
+async function icdcRead(){
+  const f = ($('icdcFile') || {}).files && $('icdcFile').files[0], msg = $('icdcMsg'), btn = $('icdcBtn');
+  const say = t => { if (msg){ msg.className = 'small muted'; msg.textContent = t; } };
+  if (!f){ msg.className = 'err'; msg.textContent = 'Choose the invoice PDF or photo first.'; return; }
+  btn.disabled = true;
+  try {
+    const text = await icdcText(f, say);
+    const r = parseIcdc(text);
+    icdc = { date: r.date || today(), invoiceNo: r.invoiceNo || '', supplier: r.supplier || 'IML Depot', salesValue: r.salesValue, file: f.name, notes: r.notes, text,
+      charges: { roundOff: r.charges.roundOff ?? '', bpf: r.charges.bpf ?? '', cess: r.charges.cess ?? '', tcs: r.charges.tcs ?? '', other: '' },
+      rows: r.rows.map(x => {
+        const row = { name: x.name, code: x.code, qty: x.qty ?? '', actual: x.total ?? '', caseRate: x.caseRate, pack: x.pack, ok: x.ok };
+        row.itemId = icdcMatch(row);
+        // fill a gap from this item's case rate on an earlier invoice
+        const memo = row.itemId && icdcMemo['r' + row.itemId];
+        if (memo && !row.ok){
+          if (row.qty !== '' && row.actual === ''){ row.actual = r2(memo * Number(row.qty) / (row.pack || 12)); }
+          else if (row.actual !== '' && row.qty === ''){ const q = Math.round(Number(row.actual) * (row.pack || 12) / memo); if (q >= 1) row.qty = q; }
+          else if (row.qty !== '' && row.actual !== '' && Math.abs(Number(row.actual) - r2(memo * Number(row.qty) / (row.pack || 12))) > 0.06){ row.actual = r2(memo * Number(row.qty) / (row.pack || 12)); }
+          row.caseRate = memo; row.fromMemo = true;
+        }
+        return row;
+      }) };
+    if (!icdc.rows.length) icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '', ok: false });
+    say(`Read ${r.rows.length} item row${r.rows.length === 1 ? '' : 's'} from ${f.name}. Check every row below, then save.`);
+    icdcDraw();
+    if ($('icdcReview')) $('icdcReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch(e){
+    console.error(e); msg.className = 'err';
+    msg.textContent = /load/i.test(e.message || '') ? 'Could not load the invoice reader. Check the internet connection and try again.' : 'Could not read this file. Try a clearer photo or the PDF.';
+  } finally { btn.disabled = false; }
+}
+
+function icdcCalc(){
+  if (!icdc) return null;
+  const extra = r2(ICDC_CHARGES.reduce((s, [k]) => s + (Number(icdc.charges[k]) || 0), 0));
+  const sumActual = r2(icdc.rows.reduce((s, r) => s + (Number(r.actual) || 0), 0));
+  let given = 0;
+  const out = icdc.rows.map((r, i) => {
+    const a = Number(r.actual) || 0;
+    let p = sumActual ? r2(extra * a / sumActual) : 0;
+    if (i === icdc.rows.length - 1) p = r2(extra - given);      // last row takes the paise left over so the column adds up exactly
+    given = r2(given + p);
+    const q = Number(r.qty) || 0, t = r2(a + p);
+    return { prop: p, total: t, unit: q ? r2(t / q) : 0 };
+  });
+  const qty = icdc.rows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+  return { extra, sumActual, out, qty, sumTotal: r2(sumActual + extra) };
+}
+function icdcPaint(){
+  const c = icdcCalc(); if (!c) return;
+  c.out.forEach((o, i) => { const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+    set('ip' + i, o.prop.toFixed(2)); set('it' + i, o.total.toFixed(2)); set('iu' + i, o.unit ? o.unit.toFixed(2) : '—'); });
+  const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+  set('icQty', c.qty); set('icAct', c.sumActual.toFixed(2)); set('icProp', c.extra.toFixed(2)); set('icTot', c.sumTotal.toFixed(2)); set('icExtra', c.extra.toFixed(2));
+  const sv = Number(icdc.salesValue), chk = $('icCheck');
+  if (chk){
+    if (sv){ const diff = r2(c.sumActual - sv);
+      chk.innerHTML = Math.abs(diff) < 0.1 ? `<span class="ok">✓ Item costs add up to the invoice Sales Value (${inr(sv)}).</span>` : `<span class="err" style="margin:0">Item costs add up to ${inr(c.sumActual)}, which is ${inr(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than the invoice Sales Value (${inr(sv)}). Check the highlighted rows.</span>`;
+    } else chk.innerHTML = '<span class="muted">Enter the invoice Sales Value to check the total.</span>';
+  }
+  icdc.rows.forEach((r, i) => { const tr = $('ir' + i); if (!tr) return; const a = Number(r.actual), q = Number(r.qty);
+    const bad = !r.itemId || !(q > 0) || !(a > 0) || (!r.ok && !r.edited) || (r.caseRate && !r.edited && Math.abs(a - r2(r.caseRate * q / (r.pack || 12))) > 0.06);
+    tr.style.background = bad ? 'rgba(212,168,69,.10)' : ''; });
+  const s = $('icSave'); if (s) s.textContent = `Add ${icdc.rows.length} item${icdc.rows.length === 1 ? '' : 's'} to stock`;
+}
+function icdcDraw(){
+  const h = $('icdcReview'); if (!h) return;
+  if (!icdc){ h.innerHTML = ''; return; }
+  const opts = sel => `<option value="">— choose stock item —</option>${items.filter(i => i.track).map(i => `<option value="${i.id}" ${i.id === sel ? 'selected' : ''}>${esc(i.name)}${isSpirit(i) ? ` (${i.volumeMl} ml)` : ''}</option>`).join('')}`;
+  h.innerHTML = `<div class="card"><h3>Check the invoice</h3>
+    ${icdc.notes && icdc.notes.length ? `<div class="small" style="color:var(--amber);margin-bottom:10px;">${icdc.notes.map(esc).join('<br>')}</div>` : ''}
+    <div class="row"><div class="field"><label>Purchase date</label><input type="date" value="${icdc.date}" max="${today()}" onchange="RD.icdcHead('date',this.value)"></div>
+      <div class="field"><label>Invoice no. (ICDC)</label><input value="${esc(icdc.invoiceNo)}" onchange="RD.icdcHead('invoiceNo',this.value)"></div>
+      <div class="field"><label>Supplier / depot</label><input value="${esc(icdc.supplier)}" onchange="RD.icdcHead('supplier',this.value)"></div>
+      <div class="field"><label>Invoice Sales Value ₹</label><input type="number" step="any" value="${icdc.salesValue ?? ''}" oninput="RD.icdcHead('salesValue',this.value)"></div></div>
+    <div class="scroll"><table><thead><tr><th>Purchase date</th><th>Item on invoice</th><th>Stock item</th><th class="num">Qty (bottles)</th><th class="num">Actual cost ₹</th><th class="num">Proportion value ₹</th><th class="num">Total cost ₹</th><th class="num">Cost / bottle ₹</th><th></th></tr></thead><tbody>
+    ${icdc.rows.map((r, i) => `<tr id="ir${i}"><td style="white-space:nowrap;">${fmtD(icdc.date)}</td>
+      <td style="min-width:190px;"><input value="${esc(r.name)}" onchange="RD.icdcSet(${i},'name',this.value)">${r.code ? `<div class="small muted">Brand no. ${esc(r.code)}${r.fromMemo ? ' · rate from last invoice' : ''}</div>` : (r.fromMemo ? '<div class="small muted">rate from last invoice</div>' : '')}</td>
+      <td style="min-width:180px;"><select onchange="RD.icdcSet(${i},'itemId',this.value)">${opts(r.itemId)}</select></td>
+      <td class="num" style="min-width:80px;"><input type="number" min="0" step="1" value="${r.qty}" oninput="RD.icdcSet(${i},'qty',this.value)" style="text-align:right;"></td>
+      <td class="num" style="min-width:110px;"><input type="number" min="0" step="any" value="${r.actual}" oninput="RD.icdcSet(${i},'actual',this.value)" style="text-align:right;"></td>
+      <td class="num" id="ip${i}"></td><td class="num" id="it${i}"></td><td class="num" id="iu${i}"></td>
+      <td><button class="btn sec sm" title="Remove row" onclick="RD.icdcDel(${i})">✕</button></td></tr>`).join('')}
+    </tbody><tfoot><tr style="font-weight:700;"><td colspan="3">Total items value</td><td class="num" id="icQty"></td><td class="num" id="icAct"></td><td class="num" id="icProp"></td><td class="num" id="icTot"></td><td></td><td></td></tr></tfoot></table></div>
+    <div class="small muted" style="margin-top:8px;">Highlighted rows could not be confirmed from the invoice: check the quantity and actual cost against the paper. The highlight clears when you correct them.</div>
+    <button class="btn sec sm" style="margin-top:8px;" onclick="RD.icdcAdd()">+ Add row</button>
+    <div style="margin-top:16px;"><h3 style="font-size:16px;">Additional charges on the bill (shared across items by actual cost)</h3>
+      <div class="row">${ICDC_CHARGES.map(([k, l]) => `<div class="field"><label>${l} ₹</label><input type="number" step="any" value="${icdc.charges[k] ?? ''}" oninput="RD.icdcCharge('${k}',this.value)"></div>`).join('')}</div>
+      <div class="small">Total additional charges: <b>₹<span id="icExtra"></span></b></div></div>
+    <div id="icCheck" class="small" style="margin:12px 0;"></div>
+    <div class="err" id="icErr" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" id="icSave" onclick="RD.icdcSave()">Add to stock</button><button class="btn sec" onclick="RD.icdcCsv()">Download CSV</button><button class="btn sec" onclick="RD.icdcCancel()">Cancel</button></div>
+  </div>`;
+  icdcPaint();
+}
+function icdcSet(i, k, v){ const r = icdc.rows[i]; if (!r) return; r[k] = k === 'name' || k === 'itemId' ? v : (v === '' ? '' : Number(v)); if (k === 'qty' || k === 'actual') r.edited = true; icdcPaint(); }
+function icdcHead(k, v){ icdc[k] = k === 'salesValue' ? (v === '' ? null : Number(v)) : v; if (k === 'date') icdcDraw(); else icdcPaint(); }
+function icdcCharge(k, v){ icdc.charges[k] = v === '' ? '' : Number(v); icdcPaint(); }
+function icdcAdd(){ icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '', ok: false }); icdcDraw(); }
+function icdcDel(i){ icdc.rows.splice(i, 1); icdcDraw(); }
+function icdcCancel(){ icdc = null; icdcDraw(); const m = $('icdcMsg'); if (m) m.textContent = ''; const f = $('icdcFile'); if (f) f.value = ''; }
+function icdcCsv(){
+  const c = icdcCalc();
+  csv([['Purchase date', 'Invoice no.', 'Item on invoice', 'Stock item', 'Qty (bottles)', 'Actual cost', 'Proportion value', 'Total cost', 'Cost per bottle'],
+    ...icdc.rows.map((r, i) => [icdc.date, icdc.invoiceNo, r.name, (byId(r.itemId) || {}).name || '', r.qty, r.actual, c.out[i].prop, c.out[i].total, c.out[i].unit]),
+    ['', '', 'Total items value', '', c.qty, c.sumActual, c.extra, c.sumTotal, '']], `invoice-${icdc.invoiceNo || icdc.date}.csv`);
+}
+async function icdcSave(){
+  const err = $('icErr'); err.textContent = '';
+  const c = icdcCalc();
+  if (!icdc.date){ err.textContent = 'Choose the purchase date.'; return; }
+  for (let i = 0; i < icdc.rows.length; i++){
+    const r = icdc.rows[i], n = i + 1;
+    if (!r.itemId || !byId(r.itemId)){ err.textContent = `Row ${n}: choose the stock item (or remove the row). New items are added in the Inventory tab.`; return; }
+    if (!(Number(r.qty) > 0)){ err.textContent = `Row ${n}: enter the quantity.`; return; }
+    if (!(Number(r.actual) >= 0) || r.actual === ''){ err.textContent = `Row ${n}: enter the actual cost.`; return; }
+  }
+  if (!icdc.rows.length){ err.textContent = 'There are no rows to add.'; return; }
+  const sv = Number(icdc.salesValue);
+  if (sv && Math.abs(c.sumActual - sv) >= 0.1 && !confirm(`The item costs (${inr(c.sumActual)}) do not match the invoice Sales Value (${inr(sv)}). Save anyway?`)) return;
+  if (icdc.invoiceNo){
+    try { const dup = await getDocs(query(collection(db, 'pubPurchases'), where('invoice', '==', icdc.invoiceNo)));
+      if (!dup.empty && !confirm(`Invoice ${icdc.invoiceNo} was already added to stock (${dup.size} row${dup.size === 1 ? '' : 's'}). Add it again?`)) return; } catch(e){}
+  }
+  const btn = $('icSave'); btn.disabled = true;
+  const now = new Date().toISOString();
+  try {
+    await runTransaction(db, async tx => {
+      const ids = [...new Set(icdc.rows.map(r => r.itemId))], snaps = {};
+      for (const id of ids) snaps[id] = await tx.get(doc(db, 'pubItems', id));
+      const stock = {}; ids.forEach(id => stock[id] = snaps[id].data().stock || 0);
+      const lastUnit = {};
+      icdc.rows.forEach((r, i) => {
+        const it = byId(r.itemId), q = Number(r.qty), add = q * (isSpirit(it) ? it.volumeMl : 1), o = c.out[i];
+        stock[r.itemId] = r2(stock[r.itemId] + add); lastUnit[r.itemId] = o.unit;
+        tx.set(doc(collection(db, 'pubPurchases')), { date: icdc.date, itemId: r.itemId, name: it.name, invoiceName: r.name, qty: q, actualCost: r2(Number(r.actual)), propValue: o.prop, cost: o.total, unitCost: o.unit,
+          supplier: icdc.supplier, invoice: icdc.invoiceNo, source: 'invoice', by: me.name, at: now });
+        tx.set(doc(collection(db, 'pubStockLog')), { itemId: r.itemId, name: it.name, delta: add, reason: 'purchase', ref: icdc.invoiceNo, by: me.name, at: now });
+      });
+      ids.forEach(id => tx.update(doc(db, 'pubItems', id), { stock: stock[id], ...(lastUnit[id] ? { cost: lastUnit[id] } : {}) }));
+    });
+    // remember brand numbers, names and case rates for the next invoice
+    icdc.rows.forEach(r => { if (r.code) icdcMemo['c' + r.code] = r.itemId; icdcMemo['n' + icdcKey(r.name).slice(0, 18)] = r.itemId; const q = Number(r.qty), a = Number(r.actual); if (q > 0 && a > 0) icdcMemo['r' + r.itemId] = r2(a * (r.pack || 12) / q); });
+    icdcRemember();
+    const n = icdc.rows.length; icdc = null; icdcDraw();
+    const m = $('icdcMsg'); if (m){ m.className = 'small ok'; m.textContent = `✓ Added ${n} item${n === 1 ? '' : 's'} to stock.`; }
+    const f = $('icdcFile'); if (f) f.value = '';
+    loadPurch();
+  } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; btn.disabled = false; }
 }
 
 // ================= EXPENSES =================
@@ -739,6 +1146,7 @@ async function publishMenu(){
 
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
   invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expRange, saveExp, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
+Object.assign(window.RD, { icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
 </script>
 <div id="tpInstallHelp" class="hidden" style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;padding:16px" onclick="if(event.target===this)this.classList.add('hidden')">
   <div style="width:100%;max-width:420px;background:var(--card);border:1px solid var(--amber);border-radius:16px;padding:20px;margin-bottom:10px">
