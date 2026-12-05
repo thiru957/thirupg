@@ -1,0 +1,32 @@
+{
+  "id": "./trojan-pub-staff.html",
+  "name": "Trojan Pub Staff",
+  "short_name": "Trojan Staff",
+  "start_url": "./trojan-pub-staff.html",
+  "scope": "./trojan-pub-staff.html",
+  "display": "standalone",
+  "background_color": "#0d121b",
+  "theme_color": "#0d121b",
+  "icons": [
+    {
+      "src": "trojan-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "trojan-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "trojan-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "description": "Trojan Pub staff app: billing, stock, purchases, expenses and reports.",
+  "orientation": "any"
+}
