@@ -779,6 +779,7 @@ function parseIcdc(text){
   const qtyLine = lines.find(l => /Total\s*\(?Approved|Approved/i.test(l));
   if (qtyLine){ const all = [...qtyLine.matchAll(/(\d{1,3})\s*[\/7]\s*(\d{1,4})/g)]; if (all.length) totalBottles = Number(all[all.length - 1][2]); }
 
+  if (totalBottles != null && totalBottles < rows.length) totalBottles = null;
   // ---------- fill one unknown row from the invoice total ----------
   const unknown = rows.filter(r => !r.ok);
   if (salesValue != null && unknown.length === 1 && unknown[0].btlRate){
@@ -899,11 +900,14 @@ async function icdcText(file, say, mode = 'invoice'){
   const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('img')); i.src = URL.createObjectURL(file); });
   if (mode === 'report') return icdcOcr([reportCanvas(img)], say);
   const scale = Math.min(2.2, 2600 / Math.max(img.width, img.height)), w = Math.round(img.width * scale), h = Math.round(img.height * scale);
-  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
   // even out shadows: divide by a blurred copy of the page
-  const sm = document.createElement('canvas'); sm.width = Math.max(8, Math.round(w / 28)); sm.height = Math.max(8, Math.round(h / 28));
-  const sg = sm.getContext('2d'); sg.imageSmoothingEnabled = true; sg.drawImage(c, 0, 0, sm.width, sm.height);
-  const bgc = document.createElement('canvas'); bgc.width = w; bgc.height = h; const bgg = bgc.getContext('2d'); bgg.imageSmoothingEnabled = true; bgg.filter = 'blur(6px)'; bgg.drawImage(sm, 0, 0, w, h);
+  const bgc = document.createElement('canvas'); bgc.width = w; bgc.height = h; const bgg = bgc.getContext('2d', { willReadFrequently: true });
+  bgg.filter = 'blur(25px)'; bgg.drawImage(c, 0, 0);
+  if (bgg.filter !== 'blur(25px)'){                                    // browsers without canvas filters: average down in halving steps, then smooth back up
+    let cur = c; while (cur.width > w / 32){ const t = document.createElement('canvas'); t.width = Math.max(4, cur.width >> 1); t.height = Math.max(4, cur.height >> 1); const tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(cur, 0, 0, t.width, t.height); cur = t; }
+    bgg.imageSmoothingQuality = 'high'; bgg.drawImage(cur, 0, 0, w, h);
+  }
   const d = g.getImageData(0, 0, w, h), b = bgg.getImageData(0, 0, w, h).data, p = d.data;
   for (let i = 0; i < p.length; i += 4){
     const gray = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2], bg = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
@@ -914,7 +918,7 @@ async function icdcText(file, say, mode = 'invoice'){
   const c2 = document.createElement('canvas'); c2.width = w; c2.height = h; const g2 = c2.getContext('2d'); const d2 = g.getImageData(0, 0, w, h), q = d2.data;
   for (let i = 0; i < q.length; i += 4){ const v = q[i] > 170 ? 255 : 0; q[i] = q[i + 1] = q[i + 2] = v; }
   g2.putImageData(d2, 0, 0);
-  return icdcOcr([c, c2], say);
+  return icdcOcr([c, c2], say, true);
 }
 // printed / screenshot reports in coloured table cells: keep only dark text, then wipe out the table's grid lines
 function reportCanvas(img){
@@ -928,7 +932,101 @@ function reportCanvas(img){
   for (let i = 0, j = 0; i < p.length; i += 4, j++){ const v = out[j] ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; }
   g.putImageData(d, 0, 0); return c;
 }
-async function icdcOcr(canvases, say){
+// ---------- quantity column: find each item row by its "12/750 ml" cell, then read the Qty (Bottles) cell on its own ----------
+function ocrWords(data){
+  if (data.words && data.words.length) return data.words.map(w => ({ t: w.text, ...w.bbox }));
+  const out = []; (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(w => out.push({ t: w.text, ...w.bbox })))));
+  return out;
+}
+function cellCanvas(src, cx, cy, half, vh, th){
+  const x0 = Math.max(0, Math.round(cx - half)), y0 = Math.max(0, Math.round(cy - vh)), w = Math.min(src.width - x0, Math.round(half * 2)), h = Math.min(src.height - y0, Math.round(vh * 2));
+  if (w < 8 || h < 8) return null;
+  const p = src.getContext('2d').getImageData(x0, y0, w, h).data, ink = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < w * h; i += 4, j++) ink[j] = p[i] < 175 ? 1 : 0;
+  for (let y = 0; y < h; y++){ let s = 0; for (let x = 0; x < w; x++) s += ink[y * w + x]; if (s > w * 0.3) for (let x = 0; x < w; x++) ink[y * w + x] = 0; }     // table lines
+  for (let x = 0; x < w; x++){ let s = 0; for (let y = 0; y < h; y++) s += ink[y * w + x]; if (s > h * 0.3) for (let y = 0; y < h; y++) ink[y * w + x] = 0; }
+  // the digit: the ink blob nearest the centre of the cell
+  const cols = []; for (let x = 0; x < w; x++){ let s = 0; for (let y = 0; y < h; y++) s += ink[y * w + x]; cols.push(s); }
+  const groups = []; for (let x = 0; x < w;){ if (cols[x]){ const a = x; let mass = 0; while (x < w && cols[x]){ mass += cols[x]; x++; } if (mass >= 10) groups.push([a, x]); } else x++; }
+  if (!groups.length) return null;
+  const merged = [groups[0].slice()]; groups.slice(1).forEach(g => { const m = merged[merged.length - 1]; if (g[0] - m[1] <= 5) m[1] = g[1]; else merged.push(g.slice()); });
+  const gsel = merged.sort((a, b) => Math.abs((a[0] + a[1]) / 2 - w / 2) - Math.abs((b[0] + b[1]) / 2 - w / 2))[0];
+  let ya = h, yb = 0; for (let y = 0; y < h; y++) for (let x = gsel[0]; x < gsel[1]; x++) if (ink[y * w + x]){ if (y < ya) ya = y; if (y > yb) yb = y; }
+  if (yb - ya < 4) return null;
+  const bx = x0 + Math.max(0, gsel[0] - 3), by = y0 + Math.max(0, ya - 3), bw = Math.min(src.width - bx, gsel[1] - gsel[0] + 6), bh = Math.min(src.height - by, yb - ya + 7);
+  // enlarge smoothly to ~56 px tall, then threshold
+  const k = 56 / bh, c = document.createElement('canvas'); c.width = Math.round(bw * k) + 50; c.height = 56 + 50;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
+  g.drawImage(src, bx, by, bw, bh, 25, 25, Math.round(bw * k), 56);
+  const d = g.getImageData(0, 0, c.width, c.height), q = d.data;
+  for (let i = 0; i < q.length; i += 4){ const v = q[i] < th ? 0 : 255; q[i] = q[i + 1] = q[i + 2] = v; }
+  g.putImageData(d, 0, 0); return c;
+}
+async function readQtyCells(worker, canvas, words, say){
+  const packRe = /\d{1,2}\s*[\/|lI1]\s*7[5-6]0|\b(375|180|650|330|1000)\s*m/i;
+  let anch = words.filter(w => packRe.test(w.t) && !/size/i.test(w.t)).sort((a, b) => a.y0 - b.y0);
+  anch = anch.filter((a, i) => !i || a.y0 - anch[i - 1].y0 > 8);                   // one per row
+  const hb = words.find(w => /qty\W*\(?\s*bot|bottl|bottie/i.test(w.t));
+  if (anch.length < 2 || !hb) return null;
+  const gaps = anch.slice(1).map((a, i) => a.y0 - anch[i].y0).sort((a, b) => a - b), med = gaps[Math.floor(gaps.length / 2)];
+  const full = [];
+  anch.forEach((a, i) => { full.push(a); const nx = anch[i + 1]; if (!nx) return; const n = Math.round((nx.y0 - a.y0) / med);
+    for (let k = 1; k < n; k++) full.push({ t: '?', x0: a.x0 + (nx.x0 - a.x0) * k / n, y0: a.y0 + (nx.y0 - a.y0) * k / n, x1: a.x1, y1: a.y1 + (nx.y0 - a.y0) * k / n }); });
+  // the page is usually photographed at a slant: fit x of the row anchors against y
+  const n = anch.length, mx = anch.reduce((s, a) => s + a.y0, 0) / n, my = anch.reduce((s, a) => s + a.x0, 0) / n;
+  const sxy = anch.reduce((s, a) => s + (a.y0 - mx) * (a.x0 - my), 0), sxx = anch.reduce((s, a) => s + (a.y0 - mx) ** 2, 0), slope = sxx ? sxy / sxx : 0;
+  const leftAt = y => my + slope * (y - mx), offB = (hb.x0 + hb.x1) / 2 - leftAt((hb.y0 + hb.y1) / 2);
+  await worker.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: '0123456789' });
+  const out = [];
+  for (let i = 0; i < full.length; i++){
+    const a = full[i], h = Math.max(12, (a.y1 - a.y0) || 17), cx = a.x0 + offB, votes = {};
+    say(`Reading quantities… row ${i + 1} of ${full.length}`);
+    for (const dy of [0.5, 0.75]) for (const th of [178, 192, 206]){
+      const c = cellCanvas(canvas, cx, a.y0 + h / 2 + h * dy, h * 1.8, h * 1.45, th); if (!c) continue;
+      const { data } = await worker.recognize(c); const v = String(data.text || '').replace(/\D/g, '');
+      if (v && v.length <= 3) votes[v] = (votes[v] || 0) + 1;
+    }
+    const best = Object.entries(votes).sort((x, y) => y[1] - x[1])[0];
+    out.push(best && best[1] >= 2 ? Number(best[0]) : null);
+  }
+  await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+  out.rows = boxRows(words, full, slope, my, offB, out);
+  return out;
+}
+// rows from word positions: each item row is the band around its "12/750 ml" cell, tilted like the photo
+function boxRows(words, full, slope, xref, offB, qty){
+  const yp = w => (w.y0 + w.y1) / 2 + slope * ((w.x0 + w.x1) / 2 - xref);
+  const cent = full.map(a => yp(a)), med = full.length > 1 ? (cent[cent.length - 1] - cent[0]) / (full.length - 1) : 40;
+  const NOISE = new Set(['IML', 'ML', 'MI', 'ME', 'IM', 'DUTY', 'PAID', 'PAIG', 'PAG', 'G', 'MT', 'BRAN', 'DY']);
+  const toNum = t => { t = t.replace(/[oO]/g, '0'); const m = t.match(/^([\d.,]*\d)[.,](\d{2})$/); return m ? Number(m[1].replace(/[.,]/g, '') + '.' + m[2]) : Number(t.replace(/[.,]/g, '')); };
+  return full.map((a, i) => {
+    const top = i ? (cent[i - 1] + cent[i]) / 2 : cent[i] - med * 0.6, bot = i < full.length - 1 ? (cent[i] + cent[i + 1]) / 2 : cent[i] + med * 0.42;
+    const band = words.filter(w => { const y = yp(w); return y >= top && y < bot; });
+    const ax = a.x0, h = (a.y1 - a.y0) || 17;
+    const nameW = band.filter(w => w.x1 < ax - h * 4 && /[A-Za-z]{2}/.test(w.t)).sort((p, q) => (Math.round(yp(p) / (h * 0.8)) - Math.round(yp(q) / (h * 0.8))) || p.x0 - q.x0)
+      .map(w => w.t.replace(/[^A-Za-z0-9'&.-]/g, '')).filter(t => t.length >= 2 && !NOISE.has(t.toUpperCase().replace(/[.']/g, '')));
+    const code = (band.find(w => w.x1 < ax - h * 4 && /^[\dOo]{4}$/.test(w.t)) || {}).t || '';
+    // numbers right of the quantity column; "525 08" split by the reader is joined back
+    const nw = band.filter(w => w.x0 > ax + offB + h * 1.5 && /\d/.test(w.t)).sort((p, q) => p.x0 - q.x0 || p.y0 - q.y0).map(w => w.t.replace(/[^\d.,\/]/g, ''));
+    const joined = []; nw.forEach((t, k) => { if (/^\d{2}$/.test(t) && k && /^\d[\d,]*$/.test(nw[k - 1])) joined[joined.length - 1] += '.' + t; else joined.push(t); });
+    const money = joined.flatMap(t => t.split('/')).filter(t => /\d[.,]\d{2}$/.test(t) || /^\d{4,6}$/.test(t)).map(toNum).filter(v => v > 0 && v < 500000);
+    const pack = 12, near = (x, y, t) => Math.abs(x - y) <= t;
+    const bx = ax + offB, qWord = band.filter(w => /^\d{1,3}$/.test(w.t) && Math.abs((w.x0 + w.x1) / 2 - bx) < h * 3).sort((p, r) => Math.abs((p.x0 + p.x1) / 2 - bx) - Math.abs((r.x0 + r.x1) / 2 - bx))[0];
+    const qText = qWord && Number(qWord.t) >= 1 ? Number(qWord.t) : null, qCell = qty[i] >= 1 ? qty[i] : null;
+    const fits = v => v && money.some(c => c >= 600 && near(c, Math.round(c), 0.001) && money.some(t => near(t, r2(c * v / pack), 0.06)));
+    let q = qText && qCell && qText !== qCell ? (fits(qCell) && !fits(qText) ? qCell : qText) : (qText || qCell);
+    let caseRate = null, btl = null, total = null, ok = false;
+    for (const c of money.filter(v => v >= 600 && near(v, Math.round(v), 0.001))){
+      const b = r2(c / pack);
+      if (q){ const t = r2(c * q / pack); if (money.some(v => near(v, t, 0.06)) || money.some(v => near(v, b, 0.02))){ caseRate = c; btl = b; total = t; ok = true; break; } }
+      else { const t = money.find(v => v !== c && Math.round(v * pack / c) >= 1 && near(v, r2(c * Math.round(v * pack / c) / pack), 0.06)); if (t != null){ caseRate = c; btl = b; q = Math.round(t * pack / c); total = t; ok = true; break; } }
+    }
+    if (!caseRate && q){ for (const b of money){ const t = money.find(v => near(v, r2(b * q), 0.06 * q) && v !== b); if (t != null && b >= 50){ btl = b; total = t; caseRate = r2(b * pack); ok = true; break; } } }
+    return { code: code.replace(/[oO]/g, '0'), name: nameW.join(' ').toUpperCase() || `Item ${i + 1}`, pack, ml: 750, caseRate, btlRate: btl, qty: q, total, ok: !!(ok && q && total) };
+  });
+}
+
+async function icdcOcr(canvases, say, withQty = false){
   say('Loading the text reader (first time takes a little longer)…');
   await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
   let pass = 0;
@@ -936,7 +1034,9 @@ async function icdcOcr(canvases, say){
   try {
     await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
     const out = [];
-    for (const c of canvases){ pass++; const { data } = await worker.recognize(c); out.push(data.text); }
+    let first = null;
+    for (const c of canvases){ pass++; const { data } = await worker.recognize(c, {}, { text: true, blocks: withQty && pass === 1 }); if (pass === 1) first = data; out.push(data.text); }
+    if (withQty && first){ try { out.qty = await readQtyCells(worker, canvases[0], ocrWords(first), say); } catch(e){ console.warn('qty cells', e); } }
     return out;
   } finally { worker.terminate(); }
 }
@@ -949,7 +1049,20 @@ async function icdcRead(){
   try {
     const texts = await icdcText(f, say), text = texts.join('\n-----\n');
     const r = mergeIcdc(texts.map(t => parseIcdc(t)));
-    icdc = { date: r.date || today(), invoiceNo: r.invoiceNo || '', supplier: r.supplier || 'IML Depot', salesValue: r.salesValue, file: f.name, notes: r.notes, text,
+    // quantities read cell by cell (photos): fill rows the text reading could not confirm
+    const q = texts.qty;
+    if (q && q.rows && q.rows.length >= Math.max(2, r.rows.length - 1)){
+      // rows built from word positions line up names and quantities; keep a text-read row's confirmed numbers when its name matches
+      r.rows = q.rows.map(b => { const t = r.rows.find(x => x.ok && icdcSim2(x.name, b.name) > 0.5); if (t && !b.ok) return { ...b, caseRate: t.caseRate, btlRate: t.btlRate, qty: t.qty, total: t.total, ok: true, code: b.code || t.code }; if (!b.code && t) b.code = t.code; return b; });
+    }
+    else if (q && q.length === r.rows.length) r.rows.forEach((row, i) => {
+      const v = q[i]; if (!(v >= 1)) return;
+      if (row.ok && row.qty != null) return;                                   // already confirmed by the arithmetic
+      row.qty = v; row.qtyCell = true;
+      if (row.caseRate) row.total = r2(row.caseRate * v / (row.pack || 12));
+      else if (row.total != null && !row.btlRate){ row.btlRate = r2(row.total / v); row.caseRate = r2(row.btlRate * (row.pack || 12)); }
+    });
+    icdc = { date: r.date || today(), invoiceNo: r.invoiceNo || '', supplier: r.supplier || 'IML Depot', salesValue: r.salesValue, totalBottles: r.totalBottles, file: f.name, notes: r.notes, text,
       charges: { roundOff: r.charges.roundOff ?? '', bpf: r.charges.bpf ?? '', cess: r.charges.cess ?? '', tcs: r.charges.tcs ?? '', other: '' },
       rows: r.rows.map(x => {
         const row = { name: x.name, code: x.code, qty: x.qty ?? '', actual: x.total ?? '', caseRate: x.caseRate, pack: x.pack, ok: x.ok };
@@ -1004,6 +1117,7 @@ function icdcPaint(){
       chk.innerHTML = Math.abs(diff) < 0.1 ? `<span class="ok">✓ Item costs add up to the invoice Sales Value (${inr(sv)}).</span>` : `<span class="err" style="margin:0">Item costs add up to ${inr(c.sumActual)}, which is ${inr(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than the invoice Sales Value (${inr(sv)}). Check the highlighted rows.</span>`;
     } else chk.innerHTML = '<span class="muted">Enter the invoice Sales Value to check the total.</span>';
   }
+  const tb = Number(icdc.totalBottles); if (chk && tb){ chk.innerHTML += `<br>${c.qty === tb ? `<span class="ok">✓ Bottles add up to the invoice total (${tb}).</span>` : `<span style="color:var(--amber)">Bottles in the table: ${c.qty}. The invoice total says ${tb}. Check the quantities.</span>`}`; }
   icdc.rows.forEach((r, i) => { const tr = $('ir' + i); if (!tr) return; const a = Number(r.actual), q = Number(r.qty);
     const bad = !r.itemId || (r.itemId === '__new' && !String(r.newName || '').trim()) || !(q > 0) || !(a > 0) || (!r.ok && !r.edited) || (r.caseRate && !r.edited && Math.abs(a - r2(r.caseRate * q / (r.pack || 12))) > 0.06);
     tr.style.background = bad ? 'rgba(212,168,69,.10)' : ''; });
