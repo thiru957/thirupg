@@ -1132,13 +1132,13 @@ function letterHead(){
   const h = hrSet;
   return `<div style="display:flex;align-items:center;gap:18px;border-bottom:3px solid #b88a2f;padding-bottom:12px;margin-bottom:22px;">
     <img src="trojan-logo.jpg" alt="" style="width:92px;height:92px;border-radius:10px;object-fit:cover;">
-    <div style="flex:1;"><div style="font-family:Oswald,Georgia,serif;font-size:26px;font-weight:700;letter-spacing:.08em;color:#1a1f2b;">${esc(h.coName)}</div>
+    <div style="flex:1;"><div style="font-family:'Times New Roman',Times,Georgia,serif;font-size:27px;font-weight:700;letter-spacing:.06em;color:#1a1f2b;">${esc(h.coName)}</div>
       <div style="font-size:12.5px;color:#444;line-height:1.5;">${esc(h.addr1)} ${esc(h.addr2)}<br>${esc(h.addr3)} · Phone: ${esc(h.phone)}${h.email ? ' · ' + esc(h.email) : ''}${h.gstin ? '<br>GSTIN: ' + esc(h.gstin) : ''}</div></div></div>`;
 }
 function letterFoot(n, total){ return `<div style="border-top:1px solid #d9c38a;padding-top:6px;font-size:10px;color:#777;display:flex;justify-content:space-between;"><span>${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</span>${total > 1 ? `<span>Page ${n} of ${total}</span>` : ''}</div>`; }
 // Fixed A4 pages (794 × 1123 px at 96 dpi). Each page has the letterhead and footer; the body shrinks its text if needed so nothing spills over.
 function pages(bodies){
-  return bodies.map((b, i) => `<div class="pg" style="width:794px;height:1123px;background:#fff;color:#1a1a1a;padding:38px 52px 26px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;font-family:Inter,Arial,sans-serif;line-height:1.5;margin:0 auto 14px;box-shadow:0 2px 10px rgba(0,0,0,.25);">
+  return bodies.map((b, i) => `<div class="pg" style="width:794px;height:1123px;background:#fff;color:#1a1a1a;padding:38px 52px 26px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;font-family:Helvetica,Arial,sans-serif;line-height:1.5;margin:0 auto 14px;box-shadow:0 2px 10px rgba(0,0,0,.25);">
     ${letterHead()}<div class="pgbody" style="flex:1;overflow:hidden;font-size:13.5px;">${b}</div>${letterFoot(i + 1, bodies.length)}</div>`).join('');
 }
 function paper(inner){ return pages([inner]); }
@@ -1213,6 +1213,236 @@ async function fileToStored(file){
     return { mime: 'application/pdf', data: url, size: file.size };
   }
   throw new Error('TYPE');
+}
+
+const AFM = {"H":[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584],"B":[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584],"T":[250,333,555,500,500,1000,833,278,333,333,500,570,250,333,250,278,500,500,500,500,500,500,500,500,500,500,333,333,570,570,570,500,930,722,667,722,722,667,611,778,778,389,500,778,667,944,722,778,611,778,722,556,667,722,722,1000,722,722,667,333,278,333,581,500,333,500,556,444,556,444,333,500,556,278,333,556,278,833,556,500,556,556,444,389,333,556,500,722,500,500,444,394,220,394,520]};
+
+// ================= PDF writer: real text (Helvetica / Times), logo, tables, page breaks =================
+// Small, dependency-free: makes crisp A4 PDFs for offer letters and payslips.
+const PDF_EXTRA = { 0x2013: [0x96, 556], 0x2014: [0x97, 1000], 0x2018: [0x91, 222], 0x2019: [0x92, 222], 0x201C: [0x93, 333], 0x201D: [0x94, 333], 0x2022: [0x95, 350], 0xB7: [0xB7, 278], 0xA0: [0x20, 278], 0x2026: [0x85, 1000] };
+function pdfClean(s){ return String(s == null ? '' : s).replace(/₹\s?/g, 'Rs. ').replace(/[×]/g, 'x'); }
+function pdfW(s, f, size){
+  const t = AFM[f]; let w = 0;
+  for (const ch of pdfClean(s)){ const c = ch.codePointAt(0); w += c >= 32 && c < 127 ? t[c - 32] : PDF_EXTRA[c] ? (f === 'B' && c === 0x2019 ? 278 : PDF_EXTRA[c][1]) : 556; }
+  return w * size / 1000;
+}
+function pdfStr(s){
+  let o = '';
+  for (const ch of pdfClean(s)){ const c = ch.codePointAt(0);
+    if (c === 40 || c === 41 || c === 92) o += '\\' + ch; else if (c >= 32 && c < 127) o += ch;
+    else if (PDF_EXTRA[c]) o += '\\' + PDF_EXTRA[c][0].toString(8).padStart(3, '0'); else o += '?'; }
+  return '(' + o + ')';
+}
+const hexRgb = h => { h = h.replace('#', ''); return [0, 2, 4].map(i => (parseInt(h.substr(i, 2), 16) / 255).toFixed(3)).join(' '); };
+class TPdf {
+  constructor(){ this.W = 595.28; this.H = 841.89; this.pages = []; this.img = null; }
+  addPage(){ this.cur = []; this.pages.push(this.cur); return this.pages.length; }
+  Y(y){ return (this.H - y).toFixed(2); }
+  text(x, y, s, o = {}){
+    const f = o.font || 'H', size = o.size || 10, w = pdfW(s, f, size) + (o.cs || 0) * pdfClean(s).length;
+    if (o.align === 'right') x -= w; else if (o.align === 'center') x -= w / 2;
+    this.cur.push(`BT /${f} ${size} Tf ${o.cs ? o.cs + ' Tc ' : ''}${hexRgb(o.color || '#1a1a1a')} rg ${x.toFixed(2)} ${this.Y(y)} Td ${pdfStr(s)} Tj ${o.cs ? '0 Tc ' : ''}ET`);
+    return w;
+  }
+  line(x1, y1, x2, y2, o = {}){ this.cur.push(`${hexRgb(o.color || '#999999')} RG ${o.w || 0.6} w ${o.dash ? '[2 2] 0 d ' : ''}${x1.toFixed(2)} ${this.Y(y1)} m ${x2.toFixed(2)} ${this.Y(y2)} l S${o.dash ? ' [] 0 d' : ''}`); }
+  rect(x, y, w, h, o = {}){
+    const p = `${x.toFixed(2)} ${this.Y(y + h)} ${w.toFixed(2)} ${h.toFixed(2)} re`;
+    if (o.fill && o.stroke) this.cur.push(`${hexRgb(o.fill)} rg ${hexRgb(o.stroke)} RG ${o.lw || 0.6} w ${p} B`);
+    else if (o.fill) this.cur.push(`${hexRgb(o.fill)} rg ${p} f`); else this.cur.push(`${hexRgb(o.stroke || '#999999')} RG ${o.lw || 0.6} w ${p} S`);
+  }
+  setImage(bytes){                                   // JPEG only (DCTDecode); reads its size from the SOF marker
+    for (let i = 2; i < bytes.length - 9;){
+      if (bytes[i] !== 0xFF){ i++; continue; }
+      const m = bytes[i + 1], len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (m >= 0xC0 && m <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(m)){ this.img = { bytes, h: (bytes[i + 5] << 8) | bytes[i + 6], w: (bytes[i + 7] << 8) | bytes[i + 8], n: bytes[i + 9] }; return; }
+      i += 2 + len;
+    }
+  }
+  image(x, y, w, h){ if (this.img) this.cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${this.Y(y + h)} cm /Im1 Do Q`); }
+  output(){
+    const parts = [], offs = []; let len = 0;
+    const push = b => { const u = typeof b === 'string' ? Uint8Array.from(b, c => c.charCodeAt(0) & 255) : b; parts.push(u); len += u.length; };
+    const objs = [];                                   // [id, string | {dict, stream(bytes)}]
+    const fonts = { H: 'Helvetica', B: 'Helvetica-Bold', T: 'Times-Bold' };
+    let id = 3; const fontIds = {}; Object.keys(fonts).forEach(k => { fontIds[k] = id; objs.push([id++, `<< /Type /Font /Subtype /Type1 /BaseFont /${fonts[k]} /Encoding /WinAnsiEncoding >>`]); });
+    let imgId = null;
+    if (this.img){ imgId = id++; objs.push([imgId, { dict: `/Type /XObject /Subtype /Image /Width ${this.img.w} /Height ${this.img.h} /ColorSpace /${this.img.n === 1 ? 'DeviceGray' : this.img.n === 4 ? 'DeviceCMYK' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /DCTDecode`, stream: this.img.bytes }]); }
+    const res = `<< /Font << ${Object.keys(fonts).map(k => `/${k} ${fontIds[k]} 0 R`).join(' ')} >>${imgId ? ` /XObject << /Im1 ${imgId} 0 R >>` : ''} >>`;
+    const kids = [];
+    this.pages.forEach(ops => {
+      const cId = id++, pId = id++; kids.push(pId);
+      const body = Uint8Array.from(ops.join('\n'), c => c.charCodeAt(0) & 255);
+      objs.push([cId, { dict: '', stream: body }]);
+      objs.push([pId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.W} ${this.H}] /Resources ${res} /Contents ${cId} 0 R >>`]);
+    });
+    objs.unshift([2, `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`]);
+    objs.unshift([1, `<< /Type /Catalog /Pages 2 0 R >>`]);
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    objs.sort((a, b) => a[0] - b[0]).forEach(([n, o]) => {
+      offs[n] = len;
+      if (typeof o === 'string') push(`${n} 0 obj\n${o}\nendobj\n`);
+      else { push(`${n} 0 obj\n<< ${o.dict} /Length ${o.stream.length} >>\nstream\n`); push(o.stream); push('\nendstream\nendobj\n'); }
+    });
+    const xref = len, max = id - 1;
+    let x = `xref\n0 ${max + 1}\n0000000000 65535 f \n`; for (let n = 1; n <= max; n++) x += String(offs[n] || 0).padStart(10, '0') + ' 00000 n \n';
+    push(x + `trailer\n<< /Size ${max + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+    const out = new Uint8Array(len); let p = 0; parts.forEach(u => { out.set(u, p); p += u.length; }); return out;
+  }
+}
+
+// ---------- flowing layout on letterhead pages ----------
+const GOLD = '#a8792a', INK = '#1a1f2b', GREY = '#5f5f5f';
+class TLetter {
+  constructor(pdf, opts = {}){ this.d = pdf; this.L = 52; this.R = pdf.W - 52; this.bottom = pdf.H - 62; this.opts = opts; this.newPage(); }
+  newPage(){
+    const d = this.d, h = hrSet; d.addPage();
+    d.image(this.L, 34, 62, 62);
+    d.text(this.L + 76, 58, h.coName, { font: 'T', size: 20, color: INK, cs: 1.2 });
+    d.text(this.L + 76, 75, `${h.addr1} ${h.addr2}`.trim(), { size: 9, color: GREY });
+    d.text(this.L + 76, 87, `${h.addr3}  ·  Phone: ${h.phone}${h.email ? '  ·  ' + h.email : ''}`, { size: 9, color: GREY });
+    if (h.gstin) d.text(this.L + 76, 99, `GSTIN: ${h.gstin}`, { size: 9, color: GREY });
+    d.line(this.L, 108, this.R, 108, { w: 1.6, color: GOLD });
+    this.y = 132;
+  }
+  ensure(h){ if (this.y + h > this.bottom){ this.newPage(); return true; } return false; }
+  space(h){ this.y += h; }
+  // runs: [{t, b}] ; wraps words across runs
+  lines(runs, width, size){
+    const words = []; runs.forEach(r => String(r.t).split(/(\s+)/).forEach(w => { if (w) words.push({ t: w, b: !!r.b }); }));
+    const out = []; let line = [], w = 0;
+    words.forEach(x => {
+      const ww = pdfW(x.t, x.b ? 'B' : 'H', size);
+      if (/^\s+$/.test(x.t)){ if (line.length){ line.push(x); w += ww; } return; }
+      if (w + ww > width && line.length){ while (line.length && /^\s+$/.test(line[line.length - 1].t)) line.pop(); out.push(line); line = []; w = 0; }
+      line.push(x); w += ww;
+    });
+    if (line.length) out.push(line);
+    return out;
+  }
+  para(runs, o = {}){
+    if (typeof runs === 'string') runs = [{ t: runs }];
+    const size = o.size || 10.5, lead = o.lead || size * 1.45, x0 = this.L + (o.indent || 0), width = this.R - x0 - (o.rpad || 0);
+    const ls = this.lines(runs, width, size);
+    ls.forEach((ln, i) => {
+      this.ensure(lead);
+      let x = x0; if (o.align === 'center'){ const lw = ln.reduce((s, r) => s + pdfW(r.t, r.b ? 'B' : 'H', size), 0); x = (this.L + this.R) / 2 - lw / 2; }
+      ln.forEach(r => { x += this.d.text(x, this.y + size, r.t, { font: r.b ? 'B' : 'H', size, color: o.color || '#1a1a1a' }); });
+      this.y += lead;
+    });
+    this.y += o.gap == null ? 6 : o.gap;
+  }
+  heading(t, o = {}){ this.ensure(30); this.d.text(o.center ? (this.L + this.R) / 2 : this.L, this.y + (o.size || 12), t, { font: 'B', size: o.size || 12, color: INK, cs: o.cs ?? 1.5, align: o.center ? 'center' : 'left' }); this.y += (o.size || 12) + (o.gap ?? 10); }
+  list(items, o = {}){
+    const size = o.size || 10, lead = size * 1.38, ind = 18;
+    items.forEach((runs, i) => {
+      const ls = this.lines(runs, this.R - this.L - ind, size);
+      if (this.y + Math.min(ls.length, 2) * lead > this.bottom) this.newPage();
+      this.d.text(this.L + ind - 5, this.y + size, `${i + 1}.`, { font: 'B', size, align: 'right' });
+      ls.forEach(ln => { this.ensure(lead); let x = this.L + ind; ln.forEach(r => { x += this.d.text(x, this.y + size, r.t, { font: r.b ? 'B' : 'H', size }); }); this.y += lead; });
+      this.y += 3;
+    });
+  }
+  // cols: [{w (fraction), align}] ; rows: [[cell...]] cell = string or {t, b}
+  table(cols, rows, o = {}){
+    const size = o.size || 9.8, rh = o.rh || 19, x0 = o.x ?? this.L, totalW = o.width || (this.R - this.L);
+    const ws = cols.map(c => c.w * totalW);
+    this.ensure(rh * Math.min(rows.length, 3));
+    rows.forEach((row, ri) => {
+      this.ensure(rh);
+      const head = ri === 0 && o.head !== false, last = o.boldLast && ri === rows.length - 1;
+      if (head) this.d.rect(x0, this.y, totalW, rh, { fill: '#f3e7c9' }); else if (last) this.d.rect(x0, this.y, totalW, rh, { fill: '#faf5e8' });
+      let x = x0;
+      row.forEach((c, ci) => {
+        const cell = typeof c === 'object' ? c : { t: c }, bold = head || last || cell.b, al = cols[ci].align || 'left';
+        const tx = al === 'right' ? x + ws[ci] - 7 : x + 7;
+        this.d.text(tx, this.y + rh / 2 + size * 0.36, String(cell.t ?? ''), { font: bold ? 'B' : 'H', size: head ? size - 0.6 : size, color: head ? '#5a4410' : '#1a1a1a', align: al === 'right' ? 'right' : 'left' });
+        x += ws[ci];
+      });
+      this.d.line(x0, this.y + rh, x0 + totalW, this.y + rh, { color: '#d8d2c4', w: 0.6 });
+      this.y += rh;
+    });
+    this.d.rect(x0, this.y - rh * rows.length, totalW, rh * rows.length, { stroke: '#cfc6b0', lw: 0.7 });
+    this.y += o.gap ?? 10;
+  }
+  box(runs, o = {}){
+    const size = o.size || 10, lead = size * 1.45, pad = 9, ls = this.lines(runs, this.R - this.L - pad * 2, size), h = ls.length * lead + pad * 2 - 3;
+    this.ensure(h + 4);
+    this.d.rect(this.L, this.y, this.R - this.L, h, { fill: o.fill || '#fbf5e6', stroke: o.stroke || '#c9a24f', lw: 0.9 });
+    let y = this.y + pad; ls.forEach(ln => { let x = this.L + pad; ln.forEach(r => { x += this.d.text(x, y + size, r.t, { font: r.b ? 'B' : 'H', size }); }); y += lead; });
+    this.y += h + (o.gap ?? 10);
+  }
+  footers(){
+    const n = this.d.pages.length;
+    this.d.pages.forEach((ops, i) => {
+      this.d.cur = ops;
+      this.d.line(this.L, this.d.H - 46, this.R, this.d.H - 46, { color: '#d9c38a', w: 0.7 });
+      this.d.text(this.L, this.d.H - 33, `${hrSet.coName}  ·  ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}  ·  ${hrSet.phone}`, { size: 7.5, color: '#888888' });
+      if (n > 1) this.d.text(this.R, this.d.H - 33, `Page ${i + 1} of ${n}`, { size: 7.5, color: '#888888', align: 'right' });
+    });
+  }
+}
+let logoBytes = null;
+async function pdfLogo(d){
+  try { if (!logoBytes){ const r = await fetch('trojan-logo.jpg'); logoBytes = new Uint8Array(await r.arrayBuffer()); } d.setImage(logoBytes); } catch(e){ console.warn('logo', e); }
+}
+// "a <b>b</b> c" -> runs
+function runsOf(html){
+  const out = []; String(html).replace(/<br\s*\/?>/g, ' ').split(/(<b>|<\/b>)/).reduce((bold, part) => { if (part === '<b>') return true; if (part === '</b>') return false; const t = part.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'"); if (t) out.push({ t, b: bold }); return bold; }, false);
+  return out;
+}
+const rs = n => 'Rs. ' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+
+async function offerPdfFile(o){
+  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  const g = Number(o.gross) || 0, basic = Number(o.basic) || Math.round(g * 0.5), hra = Number(o.hra) || Math.round(g * 0.2), allow = Number(o.allow) || (g - basic - hra);
+  const valid = o.validTill || addWorkDays(o.date || today(), 7), first = String(o.name || '').trim().split(' ')[0] || 'Candidate', co = hrSet.coName;
+  const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
+  d.text(L.L, L.y + 9, `Ref: ${ref}`, { size: 9.5, color: GREY }); d.text(L.R, L.y + 9, `Date: ${fmtD(o.date)}`, { size: 9.5, color: GREY, align: 'right' }); L.space(24);
+  L.para([{ t: 'To,' }], { gap: 0 }); L.para([{ t: o.name, b: true }], { gap: 0 });
+  if (o.address) L.para(o.address, { gap: 0 }); if (o.phone) L.para('Mobile: ' + o.phone, { gap: 0 });
+  L.space(14); L.heading('OFFER LETTER', { center: true, size: 14, cs: 3, gap: 14 });
+  L.para(`Dear ${first},`);
+  L.para(runsOf(`It gives us great pleasure to offer you the position of <b>${o.designation}</b> in the <b>${o.department}</b> department at <b>${co}</b>, ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.`));
+  L.para(runsOf(`Your date of joining will be <b>${fmtD(o.joinDate)}</b>${o.reportsTo ? `, and you will report to <b>${o.reportsTo}</b>` : ''}. Your monthly gross salary will be <b>${rs(g)}</b> (Rupees ${words(g)} only), made up as follows:`));
+  L.table([{ w: .5 }, { w: .25, align: 'right' }, { w: .25, align: 'right' }], [['Component', 'Monthly (Rs.)', 'Yearly (Rs.)'], ['Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN')], ['House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN')], ['Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN')], ['Gross salary', g.toLocaleString('en-IN'), (g * 12).toLocaleString('en-IN')]], { boldLast: true });
+  L.para(runsOf(`Your shift will be <b>${o.shift || 'as per the roster'}</b> (about ${o.hours || 9} hours a day), with ${o.weeklyOff || 'one weekly off'}. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}You will be on probation for ${Number(o.probation) || 0} month${Number(o.probation) === 1 ? '' : 's'}.`));
+  L.box(runsOf(`<b>Validity of this offer:</b> this offer is valid for <b>7 (seven) working days</b> from the date of this letter, that is, up to <b>${fmtD(valid)}</b>. If we do not receive your signed acceptance by then, the offer will be treated as <b>not accepted</b> and will stand withdrawn.`));
+  L.para('Your employment will be governed by the terms and conditions that follow. Please sign the acceptance at the end and return a copy to us.');
+  L.para('We are delighted to have you with us and look forward to welcoming you to the Trojan family.');
+  L.ensure(95); L.space(6); L.para('Warm regards,', { gap: 0 }); L.para(runsOf(`For <b>${co}</b>`), { gap: 0 }); L.space(34);
+  d.line(L.L, L.y, L.L + 160, L.y, { color: '#555555', w: 0.6 }); L.space(4); L.para([{ t: hrSet.signName || 'Authorised Signatory', b: true }], { gap: 0 }); L.para(hrSet.signTitle, { size: 9, color: GREY });
+  L.newPage();
+  L.heading('TERMS AND CONDITIONS OF EMPLOYMENT', { size: 11.5, gap: 12 });
+  L.list(offerTerms(o).map(runsOf), { size: 9.3 });
+  L.space(6); L.ensure(100); d.line(L.L, L.y, L.R, L.y, { dash: true, color: '#999999' }); L.space(10);
+  L.heading('ACCEPTANCE', { size: 11, gap: 8 });
+  L.para(`I have read and understood this offer letter and the terms and conditions above, and I accept them. I will join on ${fmtD(o.joinDate)}.`, { size: 10 });
+  L.space(34); const y = L.y; d.line(L.L, y, L.L + 160, y, { color: '#555555' }); d.text(L.L, y + 14, o.name, { font: 'B', size: 10 });
+  d.text(L.L + 230, y, 'Date: ______________', { size: 10 }); d.text(L.R, y, 'Place: ______________', { size: 10, align: 'right' });
+  L.footers();
+  return new File([d.output()], offerName(o), { type: 'application/pdf' });
+}
+
+async function slipPdfFile(r){
+  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d), c = payCalc(r, payRun.D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '-';
+  L.heading(`PAYSLIP FOR ${monthName(payMonth).toUpperCase()}`, { center: true, size: 13, cs: 2, gap: 16 });
+  const info = [['Employee', r.name, 'Employee code', r.code], ['Designation', r.designation, 'Department', r.department || ''], ['Date of joining', fmtD(r.doj), 'Paid by', `${r.payMode || ''}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}`], ['Days in month', String(payRun.D), 'Paid days / LOP', `${r.paidDays} / ${c.lop}`]];
+  info.forEach(row => { L.ensure(18); [0, 2].forEach(k => { const x = L.L + (k ? 250 : 0); d.text(x, L.y + 10, row[k], { size: 9.5, color: GREY }); d.text(x + 95, L.y + 10, row[k + 1], { size: 9.8, font: k === 0 && row[0] === 'Employee' ? 'B' : 'H' }); }); d.line(L.L, L.y + 16, L.R, L.y + 16, { color: '#e2dccd' }); L.y += 20; });
+  L.space(12);
+  const half = (L.R - L.L - 14) / 2, top = L.y;
+  const earn = [['Earnings', 'Rs.'], ['Basic', c.basic.toLocaleString('en-IN')], ['HRA', c.hra.toLocaleString('en-IN')], ['Other allowance', c.allow.toLocaleString('en-IN')]];
+  if (c.ot) earn.push([`Overtime (${r.otHrs} hrs)`, c.ot.toLocaleString('en-IN')]); if (c.inc) earn.push(['Incentive / service charge', c.inc.toLocaleString('en-IN')]);
+  const ded = [['Deductions', 'Rs.'], ['Salary advance recovery', Math.round(r.advance || 0).toLocaleString('en-IN')], ['Fines', Math.round(r.fine || 0).toLocaleString('en-IN')], ['Other deductions', Math.round(r.otherDed || 0).toLocaleString('en-IN')]];
+  while (ded.length < earn.length) ded.push(['', '']); while (earn.length < ded.length) earn.push(['', '']);
+  earn.push(['Total earnings', c.earn.toLocaleString('en-IN')]); ded.push(['Total deductions', c.ded.toLocaleString('en-IN')]);
+  L.table([{ w: .68 }, { w: .32, align: 'right' }], earn, { width: half, boldLast: true, gap: 0 }); const after = L.y;
+  L.y = top; L.table([{ w: .68 }, { w: .32, align: 'right' }], ded, { x: L.L + half + 14, width: half, boldLast: true, gap: 0 }); L.y = Math.max(after, L.y) + 16;
+  d.rect(L.L, L.y, L.R - L.L, 38, { fill: INK }); d.text(L.L + 14, L.y + 24, 'NET PAY', { font: 'B', size: 11, color: '#f4ecd8', cs: 2 }); d.text(L.R - 14, L.y + 25, rs(c.net), { font: 'B', size: 16, color: '#e8c66e', align: 'right' }); L.y += 50;
+  L.para(`Rupees ${words(c.net)} only`, { size: 10 });
+  if (r.remarks) L.para('Remarks: ' + r.remarks, { size: 10 });
+  L.space(16); L.para('This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.', { size: 8.5, color: '#777777' });
+  L.footers();
+  return new File([d.output()], slipName(r), { type: 'application/pdf' });
 }
 
 // ================= HRMS (admin) =================
@@ -1498,8 +1728,8 @@ function slip(id){
 }
 const slipName = r => `Payslip-${r.code}-${payMonth}.pdf`;
 const slipText = r => { const c = payCalc(r, payRun.D); return `Hi ${r.name}, your payslip for ${monthName(payMonth)} from ${hrSet.coName}:\nPaid days: ${r.paidDays}/${payRun.D}\nEarnings: ₹${c.earn.toLocaleString('en-IN')}\nDeductions: ₹${c.ded.toLocaleString('en-IN')}\nNet pay: ₹${c.net.toLocaleString('en-IN')}\nThank you for your hard work!`; };
-async function slipShare(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { const f = await toPdf(slipHtml(slipCur), slipName(slipCur)); const shared = await sharePdf(f, slipText(slipCur)); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp, or use “Send WhatsApp message”.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF. Check the connection.'; } }
-async function slipPdf(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { downloadFile(await toPdf(slipHtml(slipCur), slipName(slipCur))); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
+async function slipShare(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { const f = await slipPdfFile(slipCur); const shared = await sharePdf(f, slipText(slipCur)); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp, or use “Send WhatsApp message”.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF. Check the connection.'; } }
+async function slipPdf(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { downloadFile(await slipPdfFile(slipCur)); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
 function slipWa(){ if (!slipCur.whatsapp){ $('slipErr').textContent = 'No WhatsApp number saved for this employee.'; return; } openWa(slipCur.whatsapp, slipText(slipCur)); }
 function slipPrint(){ printHtml(slipHtml(slipCur)); }
 
@@ -1584,8 +1814,8 @@ function offerPreview(){
   setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, designation: o.designation, gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
 }
 const offerName = o => `Offer-Letter-${String(o.name || 'candidate').replace(/[^A-Za-z0-9]+/g, '-')}.pdf`;
-async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await toPdf(offerHtml(offerCur), offerName(offerCur)), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
-async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await toPdf(offerHtml(offerCur), offerName(offerCur))); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
+async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await offerPdfFile(offerCur), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await offerPdfFile(offerCur)); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
 function offerPrint(){ printHtml(offerHtml(offerCur)); }
 function offerWa(){ const o = offerCur; openWa(o.phone, `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. Your offer letter is attached / will be shared shortly. This offer is valid for 7 working days, up to ${fmtD(o.validTill || addWorkDays(o.date || today(), 7))}; please confirm your acceptance by then.`); }
 
