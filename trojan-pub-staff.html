@@ -36,7 +36,7 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px;letter-spac
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
 .muted{color:var(--muted)}.small{font-size:12.5px}.err{color:#ff8a93;font-size:13px;min-height:18px;margin-top:6px}.ok{color:var(--green)}
 .badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;background:#263043}
-.b-admin{background:#3a2f12;color:#f0cf7a}.b-accountant{background:#1d3550;color:#8cc4ff}.b-billing{background:#2a3f1f;color:#a8e68c}
+.b-admin{background:#3a2f12;color:#f0cf7a}.b-manager{background:#1d3550;color:#8cc4ff}.b-supervisor{background:#3a2a4a;color:#d2b0ff}.b-cashier{background:#2a3f1f;color:#a8e68c}
 .b-ok{background:#16362a;color:var(--green)}.b-bad{background:#4a1d22;color:#ff9aa3}.b-warn{background:#4a3a14;color:var(--amber)}
 /* login */
 #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(900px 500px at 50% -10%,rgba(212,168,69,.22) 0,transparent 60%),var(--bg)}
@@ -101,7 +101,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <div class="field"><label for="lgEmail">Username or email</label><input id="lgEmail" type="text" autocapitalize="none" autocomplete="username" required></div>
     <div class="field"><label for="lgPass">Password</label><input id="lgPass" type="password" autocomplete="current-password" required></div>
     <div class="field"><label for="lgRole">Role</label>
-      <select id="lgRole" onchange="RD.pickRole(this.value)"><option value="">Select your role…</option><option value="admin">Admin</option><option value="accountant">Accountant</option><option value="billing">Billing</option></select></div>
+      <select id="lgRole" onchange="RD.pickRole(this.value)"><option value="">Select your role…</option><option value="admin">Admin</option><option value="manager">Manager</option><option value="supervisor">Supervisor</option><option value="cashier">Cashier</option></select></div>
     <div class="roleinfo" id="roleInfo"></div>
     <button class="btn block" id="lgBtn" type="submit">Sign in</button>
     <div style="text-align:right;margin-top:10px;"><a href="#" onclick="return RD.forgot(event)" style="color:var(--amber);font-size:13px;">Forgot password?</a></div>
@@ -137,6 +137,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <section id="v-purch" class="hidden"></section>
     <section id="v-exp" class="hidden"></section>
     <section id="v-rep" class="hidden"></section>
+    <section id="v-dayc" class="hidden"></section>
+    <section id="v-hrms" class="hidden"></section>
+    <section id="v-att" class="hidden"></section>
     <section id="v-users" class="hidden"></section>
     <section id="v-set" class="hidden"></section>
   </main>
@@ -161,13 +164,15 @@ const fbApp = initializeApp(firebaseConfig), db = getFirestore(fbApp), auth = ge
 // ---------- constants ----------
 const CATS = ['Beer','Whisky','Vodka','Rum','Tequila','Gin','Brandy','Wine','Cocktails','Soft Drinks & Mixers','Food'];
 const UNIT_CATS = ['Beer','Wine','Cocktails','Soft Drinks & Mixers','Food'];
-const TABS = { admin:['dash','pos','bills','inv','purch','exp','rep','users','set'], accountant:['dash','bills','inv','purch','exp','rep'], billing:['pos','bills','inv'] };
-const TAB_NAME = { dash:'Dashboard', pos:'Billing', bills:'Bills', inv:'Inventory', purch:'Stock in', exp:'Expenses', rep:'Reports', users:'Users', set:'Settings' };
+const TABS = { admin:['dash','pos','bills','dayc','inv','purch','exp','rep','hrms','users','set'], manager:['att'], supervisor:['inv','purch'], cashier:['pos','bills','dayc'] };
+const ROLES = ['admin', 'manager', 'supervisor', 'cashier'], ROLE_NAME = { admin: 'Admin', manager: 'Manager', supervisor: 'Supervisor', cashier: 'Cashier' };
+const normRole = r => ({ billing: 'cashier', accountant: 'supervisor' })[r] || r;   // older logins
+const TAB_NAME = { dash:'Dashboard', pos:'Billing', bills:'Bills', dayc:'Day close', inv:'Inventory', purch:'Stock in', exp:'Expenses', rep:'Reports', hrms:'HRMS', att:'Attendance', users:'Users', set:'Settings' };
 const EXP_CATS = ['Rent','Salaries','Electricity','Music / DJ','Marketing','Licence & excise','Maintenance','Glassware & supplies','Other'];
 const PAY = ['Cash','UPI','Card'];
 
 // ---------- state ----------
-let me = null, items = [], users = [], settings = { name: 'Trojan Pub', address: 'Lulu Mall, Kukatpally, Hyderabad', gstin: '', phone: '', minAge: 21 };
+let me = null, items = [], users = [], settings = { name: 'Trojan Pub & Kitchen', address: '4th Floor, Lulu Mall, Kukatpally, Hyderabad - 500072, Telangana', gstin: '', phone: '+91 95816 66266', minAge: 21 };
 let recentBills = [], cart = [], posCat = 'All', posQ = '', unsubs = [], curTab = null, lastBill = null;
 
 // ---------- helpers ----------
@@ -183,7 +188,8 @@ const fmtD = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-IN'
 const fmtT = iso => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
 const role = () => me && me.role;
 const isAdmin = () => role() === 'admin';
-const canMoney = () => role() === 'admin' || role() === 'accountant';
+const canMoney = () => role() === 'admin';
+const canStock = () => role() === 'admin' || role() === 'supervisor';
 const byId = id => items.find(i => i.id === id);
 const isSpirit = it => it.kind === 'spirit';
 function stockText(it){
@@ -200,7 +206,7 @@ function csv(rows, name){
 }
 
 // ---------- auth ----------
-const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, users, settings and voiding bills.', accountant: 'Stock in, stock adjustments, expenses, bills and reports.', billing: 'Billing and bills, plus a read-only view of stock.' };
+const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Staff attendance: mark today only. Earlier days are view-only.', supervisor: 'Stock: inventory, stock in (invoice upload), adjustments and new items.', cashier: 'Billing with discounts, bills, and the day-close report.' };
 let pickedRole = null;
 const toEmail = v => { v = String(v).trim().toLowerCase(); return v.includes('@') ? v : v.replace(/[^a-z0-9._-]/g, '') + '@rebelden.staff'; };   // a short username becomes a login id
 function pickRole(r){
@@ -279,7 +285,8 @@ async function logout(){ unsubs.forEach(u => u()); unsubs = []; await signOut(au
 onAuthStateChanged(auth, async u => {
   if (!u){ me = null; $('app').classList.add('hidden'); $('login').classList.remove('hidden'); return; }
   try{
-    let snap = await getDoc(doc(db, 'pubUsers', u.uid)), data = snap.exists() ? snap.data() : null;
+    let snap = await getDoc(doc(db, 'pubUsers', u.uid)), data = snap.exists() ? { ...snap.data() } : null;
+    if (data) data.role = normRole(data.role);
     if (data && data.active && pickedRole && data.role !== pickedRole){
       $('lgErr').textContent = `This login is not a ${pickedRole} account. Choose the right role and sign in again.`;
       await signOut(auth); return;
@@ -295,14 +302,17 @@ onAuthStateChanged(auth, async u => {
 
 function start(){
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
-  $('whoName').textContent = me.name; const wr = $('whoRole'); wr.textContent = me.role; wr.className = 'badge b-' + me.role;
+  $('whoName').textContent = me.name; const wr = $('whoRole'); wr.textContent = ROLE_NAME[me.role] || me.role; wr.className = 'badge b-' + me.role;
   $('tabs').innerHTML = TABS[me.role].map(t => `<button data-t="${t}" onclick="RD.tab('${t}')">${TAB_NAME[t]}</button>`).join('');
   unsubs.forEach(u => u()); unsubs = [];
   unsubs.push(onSnapshot(collection(db, 'pubItems'), s => { items = s.docs.map(d => ({ id: d.id, ...normItem(d.data()) })).sort((a, b) => a.name.localeCompare(b.name)); refresh(['pos', 'inv', 'dash']); }));
   unsubs.push(onSnapshot(doc(db, 'pubSettings', 'main'), s => { if (s.exists && (typeof s.exists === 'function' ? s.exists() : s.exists)) settings = { ...settings, ...s.data() }; refresh(['set']); }));
   const since = addDays(today(), -45);
-  unsubs.push(onSnapshot(query(collection(db, 'pubBills'), where('date', '>=', since)), s => { recentBills = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')); refresh(['dash', 'bills']); }));
+  if (isAdmin() || role() === 'cashier') unsubs.push(onSnapshot(query(collection(db, 'pubBills'), where('date', '>=', since)), s => { recentBills = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')); refresh(['dash', 'bills']); }));
   if (isAdmin()) unsubs.push(onSnapshot(collection(db, 'pubUsers'), s => { users = s.docs.map(d => ({ uid: d.id, ...d.data() })); refresh(['users']); }));
+  unsubs.push(onSnapshot(doc(db, 'pubSettings', 'hr'), s => { if (s.exists()) hrSet = { ...HR_DEFAULT, ...s.data() }; }, () => {}));
+  if (isAdmin() || role() === 'manager') unsubs.push(onSnapshot(collection(db, 'pubStaffDir'), s => { staffDir = s.docs.map(d => ({ id: d.id, ...d.data() })); if (curTab === 'att' || (curTab === 'hrms' && hrView === 'att')) attPaint(); }, e => console.error(e)));
+  if (isAdmin()) unsubs.push(onSnapshot(collection(db, 'pubEmployees'), s => { employees = s.docs.map(d => ({ id: d.id, ...d.data() })); if (curTab === 'hrms' && hrView === 'emp') hrEmp(); }, e => console.error(e)));
   tab(TABS[me.role][0]);
 }
 function normItem(d){
@@ -315,7 +325,7 @@ function tab(t){
   render(t);
 }
 function refresh(list){ if (me && list.includes(curTab)) render(curTab); }
-function render(t){ ({ dash: rDash, pos: rPos, bills: rBills, inv: rInv, purch: rPurch, exp: rExp, rep: rRep, users: rUsers, set: rSet })[t](); }
+function render(t){ ({ dash: rDash, pos: rPos, bills: rBills, dayc: rDayc, inv: rInv, purch: rPurch, exp: rExp, rep: rRep, hrms: rHrms, att: rAtt, users: rUsers, set: rSet })[t](); }
 
 // ================= DASHBOARD =================
 function sumBills(list){
@@ -394,13 +404,14 @@ function totals(){
   return { sub, disc, tax, taxMap, roundOff, total };
 }
 function drawCart(){
-  const keep = { t: ($('cTable') || {}).value, c: ($('cCust') || {}).value, d: ($('cDisc') || {}).value, dt: ($('cDiscT') || {}).value, p: ($('cPay') || {}).value };
+  const keep = { t: ($('cTable') || {}).value, c: ($('cCust') || {}).value, d: ($('cDisc') || {}).value, dt: ($('cDiscT') || {}).value, p: ($('cPay') || {}).value, w: ($('cDiscWhy') || {}).value };
   const T = totals();
   $('posCart').innerHTML = `<h3>Current bill</h3>
     <div class="row"><div class="field"><label>Table / seat</label><input id="cTable" placeholder="e.g. T5 / Bar" value="${esc(keep.t || '')}"></div><div class="field"><label>Customer (optional)</label><input id="cCust" value="${esc(keep.c || '')}"></div></div>
     ${cart.length ? cart.map((l, k) => `<div class="cl"><div><b>${esc(l.name)}</b><div class="small muted">${esc(l.label)} · ${inr(l.price)}</div></div><div class="qty"><button onclick="RD.qty(${k},-1)">−</button><b>${l.qty}</b><button onclick="RD.qty(${k},1)">+</button></div><div class="num"><b>${inr(l.price * l.qty)}</b></div></div>`).join('') : '<div class="muted" style="padding:14px 0;">Tap an item to add it.</div>'}
-    <div class="row" style="margin-top:12px;"><div class="field"><label>Discount</label><input id="cDisc" type="number" min="0" step="any" value="${esc(keep.d || '')}" oninput="RD.drawCart()"></div>
+    <div class="row" style="margin-top:12px;"><div class="field"><label>Discount (open)</label><input id="cDisc" type="number" min="0" step="any" placeholder="0" value="${esc(keep.d || '')}" oninput="RD.drawCart()"></div>
       <div class="field"><label>Type</label><select id="cDiscT" onchange="RD.drawCart()"><option value="amt" ${keep.dt !== 'pct' ? 'selected' : ''}>₹ amount</option><option value="pct" ${keep.dt === 'pct' ? 'selected' : ''}>% percent</option></select></div></div>
+    <div class="field"><label>Discount reason</label><input id="cDiscWhy" maxlength="60" placeholder="e.g. regular guest, happy hours" value="${esc(keep.w || '')}"></div>
     <div class="tot"><span>Subtotal</span><span>${inr(T.sub)}</span></div>
     ${T.disc ? `<div class="tot"><span>Discount</span><span>− ${inr(T.disc)}</span></div>` : ''}
     ${Object.entries(T.taxMap).map(([p, v]) => `<div class="tot"><span>GST ${p}%</span><span>${inr(v)}</span></div>`).join('')}
@@ -416,7 +427,7 @@ async function makeBill(){
   if (!cart.length) return;
   const btn = $('cBill'), err = $('cErr'); btn.disabled = true; err.textContent = '';
   const T = totals(), lines = cart.map(l => ({ ...l, amount: r2(l.price * l.qty) }));
-  const meta = { table: $('cTable').value.trim().slice(0, 20), customer: $('cCust').value.trim().slice(0, 50), payMode: $('cPay').value };
+  const meta = { table: $('cTable').value.trim().slice(0, 20), customer: $('cCust').value.trim().slice(0, 50), payMode: $('cPay').value, discountNote: (($('cDiscWhy') || {}).value || '').trim().slice(0, 60) };
   const d = new Date(), dateKey = today();
   try{
     const bill = await runTransaction(db, async tx => {
@@ -426,7 +437,7 @@ async function makeBill(){
       const ids = Object.keys(need), snaps = await Promise.all(ids.map(id => tx.get(doc(db, 'pubItems', id))));
       snaps.forEach(s => { if (!s.exists() || (s.data().stock || 0) < need[s.id]) throw new Error('STOCK:' + (s.exists() ? s.data().name : 'item')); });
       seq++;
-      const billNo = `RD-${dateKey.slice(2).replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+      const billNo = `TP-${dateKey.slice(2).replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
       const b = { billNo, date: dateKey, createdAt: d.toISOString(), ...meta, lines, subtotal: T.sub, discount: T.disc, tax: T.tax, roundOff: T.roundOff, total: T.total, status: 'paid', by: me.uid, byName: me.name };
       tx.set(cRef, { date: dateKey, seq });
       tx.set(doc(db, 'pubBills', billNo), b);
@@ -434,7 +445,7 @@ async function makeBill(){
         tx.set(doc(collection(db, 'pubStockLog')), { itemId: s.id, name: s.data().name, delta: -need[s.id], reason: 'sale', ref: billNo, by: me.name, at: d.toISOString() }); });
       return b;
     });
-    cart = []; ['cTable', 'cCust', 'cDisc'].forEach(k => { $(k).value = ''; }); $('cDiscT').value = 'amt';   // fresh bill for the next guest
+    cart = []; ['cTable', 'cCust', 'cDisc', 'cDiscWhy'].forEach(k => { if ($(k)) $(k).value = ''; }); $('cDiscT').value = 'amt';   // fresh bill for the next guest
     rPos(); showBill(bill);
   } catch(e){
     console.error(e);
@@ -496,12 +507,12 @@ function rInv(){
   const list = items.filter(i => invCat === 'All' || i.category === invCat);
   const value = r2(items.reduce((s, i) => s + (i.track && i.cost ? (isSpirit(i) ? i.stock / i.volumeMl : i.stock) * i.cost : 0), 0));
   $('v-inv').innerHTML = `<div class="toolbar"><div class="field"><label>Category</label><select onchange="RD.invCat(this.value)"><option>All</option>${CATS.map(c => `<option ${c === invCat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
-    <div style="margin-left:auto;display:flex;gap:8px;">${canMoney() ? `<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>` : ''}${isAdmin() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
-    ${canMoney() ? `<div class="stats"><div class="stat"><small>Stock value (at cost)</small><strong>${inr(value)}</strong></div><div class="stat"><small>Items</small><strong>${items.length}</strong></div><div class="stat"><small>Low stock</small><strong>${items.filter(i => i.active && lowOf(i)).length}</strong></div></div>` : ''}
+    <div style="margin-left:auto;display:flex;gap:8px;">${canStock() ? `<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>` : ''}${canStock() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
+    ${canStock() ? `<div class="stats"><div class="stat"><small>Stock value (at cost)</small><strong>${inr(value)}</strong></div><div class="stat"><small>Items</small><strong>${items.length}</strong></div><div class="stat"><small>Low stock</small><strong>${items.filter(i => i.active && lowOf(i)).length}</strong></div></div>` : ''}
     <div class="card scroll"><table><thead><tr><th>Item</th><th>Category</th><th>Prices</th><th class="num">Stock</th><th></th></tr></thead><tbody>
-    ${list.length ? list.map(i => `<tr style="${i.active ? '' : 'opacity:.45'}"><td><b>${esc(i.name)}</b>${i.brand ? `<div class="small muted">${esc(i.brand)}</div>` : ''}</td><td>${esc(i.category)}</td><td>${priceRange(i)}${isSpirit(i) ? `<div class="small muted">${i.volumeMl} ml bottle</div>` : ''}</td>
+    ${list.length ? list.map(i => `<tr style="${i.active ? '' : 'opacity:.45'}"><td><b>${esc(i.name)}</b>${i.needsPrice ? ' <span class="badge b-warn">Set price</span>' : ''}${i.brand ? `<div class="small muted">${esc(i.brand)}</div>` : ''}</td><td>${esc(i.category)}</td><td>${priceRange(i)}${isSpirit(i) ? `<div class="small muted">${i.volumeMl} ml bottle</div>` : ''}</td>
       <td class="num">${stockText(i)} ${lowOf(i) ? '<span class="badge b-warn">Low</span>' : ''}</td>
-      <td style="white-space:nowrap;">${canMoney() && i.track ? `<button class="btn sec sm" onclick="RD.adjForm('${i.id}')">Adjust</button> ` : ''}${isAdmin() ? `<button class="btn sec sm" onclick="RD.itemForm('${i.id}')">Edit</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">No items yet.</td></tr>'}</tbody></table></div>`;
+      <td style="white-space:nowrap;">${canStock() && i.track ? `<button class="btn sec sm" onclick="RD.adjForm('${i.id}')">Adjust</button> ` : ''}${isAdmin() || (canStock() && i.needsPrice) ? `<button class="btn sec sm" onclick="RD.itemForm('${i.id}')">Edit</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">No items yet.</td></tr>'}</tbody></table></div>`;
 }
 function exportStock(){ csv([['Item', 'Category', 'Stock (bottles/units)', 'Stock (ml)', 'Cost', 'Low at'], ...items.map(i => [i.name, i.category, isSpirit(i) ? (i.stock / i.volumeMl).toFixed(2) : i.stock, isSpirit(i) ? i.stock : '', i.cost, i.lowAt])], `trojan-pub-stock-${today()}.csv`); }
 function itemForm(id){
@@ -541,8 +552,12 @@ async function saveItem(id){
   } else { data.price = n('fPrice'); if (!data.price){ err.textContent = 'Enter the selling price.'; return; } data.pegs = []; data.bottlePrice = 0; data.volumeMl = 1; }
   try{
     if (id){
-      const old = byId(id); if (old.kind !== kind){ err.textContent = 'Changing between spirit and unit items is not allowed. Add a new item instead.'; return; }
-      if (kind === 'spirit' && old.volumeMl !== data.volumeMl && old.stock > 0){ err.textContent = 'Bottle size cannot change while stock exists. Adjust stock to zero first.'; return; }
+      const old = byId(id); data.needsPrice = false;
+      if (old.kind !== kind){
+        if (!old.needsPrice){ err.textContent = 'Changing between spirit and unit items is not allowed. Add a new item instead.'; return; }
+        data.stock = kind === 'unit' ? r2(old.stock / (old.volumeMl || 750)) : r2(old.stock * (data.volumeMl || 750));   // item made from an invoice with the wrong category guess
+      }
+      if (kind === 'spirit' && old.kind === kind && old.volumeMl !== data.volumeMl && old.stock > 0){ err.textContent = 'Bottle size cannot change while stock exists. Adjust stock to zero first.'; return; }
       await updateDoc(doc(db, 'pubItems', id), data);
     } else {
       const open = n('fStock'); data.stock = kind === 'spirit' ? r2(open * data.volumeMl) : open;
@@ -783,6 +798,31 @@ function parseIcdc(text){
            charges: { roundOff, bpf, cess, tcs }, notes };
 }
 
+function icdcSim2(a, b){ a = String(a).toUpperCase().replace(/[^A-Z]/g, ''); b = String(b).toUpperCase().replace(/[^A-Z]/g, ''); if (!a || !b) return 0;
+  const bg = s => { const m = new Map(); for (let i = 0; i < s.length - 1; i++){ const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const A = bg(a), B = bg(b); let h = 0; A.forEach((n, k) => h += Math.min(n, B.get(k) || 0)); return 2 * h / Math.max(1, a.length + b.length - 2); }
+function mergeIcdc(results){
+  results = results.filter(Boolean); if (!results.length) return null;
+  const base = results.slice().sort((a, b) => b.rows.length - a.rows.length || b.rows.filter(r => r.ok).length - a.rows.filter(r => r.ok).length)[0];
+  const out = JSON.parse(JSON.stringify(base));
+  for (const r of results){ if (r === base) continue;
+    const used = new Set();
+    out.rows.forEach(row => {
+      let best = -1, bs = 0; r.rows.forEach((x, j) => { if (used.has(j)) return; const s = icdcSim2(row.name, x.name); if (s > bs){ bs = s; best = j; } });
+      if (best < 0 || bs < 0.45) return; used.add(best); const x = r.rows[best];
+      if (!row.ok && x.ok){ Object.assign(row, { caseRate: x.caseRate, btlRate: x.btlRate, qty: x.qty, total: x.total, ok: true }); }
+      else if (!row.ok){ if (!row.caseRate && x.caseRate) { row.caseRate = x.caseRate; row.btlRate = x.btlRate; } if (row.qty == null && x.qty != null) row.qty = x.qty; if (row.total == null && x.total != null) row.total = x.total; }
+      if (!row.code && x.code) row.code = x.code;
+      if (x.name.length > row.name.length && icdcSim2(row.name, x.name) > 0.7) row.name = x.name;
+    });
+    // rows that only the other pass found
+    r.rows.forEach((x, j) => { if (!used.has(j) && !out.rows.some(y => icdcSim2(y.name, x.name) > 0.6)) out.rows.push(x); });
+    ['date', 'invoiceNo', 'salesValue', 'invoiceValue', 'totalBottles'].forEach(k => { if (out[k] == null || out[k] === '') out[k] = r[k]; });
+    Object.keys(out.charges).forEach(k => { if (out.charges[k] == null) out.charges[k] = r.charges[k]; });
+  }
+  return out;
+}
+
 // ================= STOCK IN: read an ICDC invoice (PDF or photo) =================
 let icdc = null;                       // the invoice being reviewed
 const ICDC_CHARGES = [['roundOff', 'Rounding off'], ['bpf', 'Bar Privilege Fee'], ['cess', 'Special Excise Cess'], ['tcs', 'TCS'], ['other', 'Other charges']];
@@ -814,6 +854,18 @@ function icdcMatch(row){
   return score >= 0.42 ? best : '';
 }
 
+function icdcGuessCat(n){
+  n = String(n || '').toUpperCase();
+  if (/WINE|SHIRAZ|CABERNET|MERLOT|CHARDONNAY|SAUVIGNON|ROSE\b|SULA|FRATELLI|ZAMPA/.test(n)) return 'Wine';
+  if (/BEER|LAGER|KINGFISHER|BUDWEISER|HEINEKEN|TUBORG|CARLSBERG|CORONA|BIRA|HOEGAARDEN|STRONG/.test(n)) return 'Beer';
+  if (/VODKA|SMIRNOFF|ABSOLUT|MAGIC MOMENTS|GREY GOOSE/.test(n)) return 'Vodka';
+  if (/\bRUM\b|OLD MONK|BACARDI|CAPTAIN/.test(n)) return 'Rum';
+  if (/TEQUILA|CAMINO|JOSE CUERVO|PATRON/.test(n)) return 'Tequila';
+  if (/\bGIN\b|GREATER THAN|BOMBAY|TANQUERAY|GORDON/.test(n)) return 'Gin';
+  if (/BRAND|\bXO\b|VSOP|COGNAC|MANSION HOUSE|HONEY BEE/.test(n)) return 'Brandy';
+  return 'Whisky';
+}
+const icdcPretty = n => String(n || '').toLowerCase().replace(/(^|[\s\-])([a-z])/g, (m, a, c) => a + c.toUpperCase()).replace(/\bXo\b/g, 'XO').replace(/\bB7\b/gi, 'B7').trim();
 function icdcCard(){
   return `<div class="card"><h3>Upload invoice (PDF or photo)</h3>
     <div class="muted small" style="margin-bottom:10px;">Upload the depot ICDC invoice. The items, quantities and costs are read into a table for you to check before anything is added to stock. A PDF reads best. For a photo: lay the paper flat, fill the frame, avoid shadows.</div>
@@ -823,7 +875,7 @@ function icdcCard(){
     <div id="icdcReview"></div>`;
 }
 
-async function icdcText(file, say){
+async function icdcText(file, say, mode = 'invoice'){
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   if (isPdf){
     say('Opening the PDF…');
@@ -837,14 +889,15 @@ async function icdcText(file, say){
       tc.items.forEach(it => { if (!it.str.trim()) return; const y = it.transform[5], x = it.transform[4]; let r = rows.find(r => Math.abs(r.y - y) < 3.5); if (!r){ r = { y, parts: [] }; rows.push(r); } r.parts.push({ x, s: it.str }); });
       rows.sort((a, b) => b.y - a.y).forEach(r => { out += r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join(' ') + '\n'; });
     }
-    if (out.replace(/\s/g, '').length > 150) return out;
+    if (out.replace(/\s/g, '').length > 150) return [out];
     say('This PDF is a scanned picture. Reading it as an image…');
     const page = await pdf.getPage(1), vp = page.getViewport({ scale: 2.5 }), c = document.createElement('canvas');
     c.width = vp.width; c.height = vp.height; await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-    return icdcOcr(c, say);
+    return icdcOcr([c], say);
   }
   say('Preparing the photo…');
   const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('img')); i.src = URL.createObjectURL(file); });
+  if (mode === 'report') return icdcOcr([reportCanvas(img)], say);
   const scale = Math.min(2.2, 2600 / Math.max(img.width, img.height)), w = Math.round(img.width * scale), h = Math.round(img.height * scale);
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
   // even out shadows: divide by a blurred copy of the page
@@ -857,16 +910,34 @@ async function icdcText(file, say){
     const v = Math.max(0, Math.min(255, gray / (bg + 1) * 235)); p[i] = p[i + 1] = p[i + 2] = v;
   }
   g.putImageData(d, 0, 0);
-  return icdcOcr(c, say);
+  // second copy: pure black and white (reads some digits better)
+  const c2 = document.createElement('canvas'); c2.width = w; c2.height = h; const g2 = c2.getContext('2d'); const d2 = g.getImageData(0, 0, w, h), q = d2.data;
+  for (let i = 0; i < q.length; i += 4){ const v = q[i] > 170 ? 255 : 0; q[i] = q[i + 1] = q[i + 2] = v; }
+  g2.putImageData(d2, 0, 0);
+  return icdcOcr([c, c2], say);
 }
-async function icdcOcr(canvas, say){
+// printed / screenshot reports in coloured table cells: keep only dark text, then wipe out the table's grid lines
+function reportCanvas(img){
+  const sc = Math.min(3, 2600 / Math.max(img.width, img.height)), w = Math.round(img.width * sc), h = Math.round(img.height * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), p = d.data, ink = new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < p.length; i += 4, j++) ink[j] = Math.max(p[i], p[i + 1], p[i + 2]) < 120 ? 1 : 0;
+  const out = ink.slice(), hmin = Math.max(80, Math.round(w / 12)), vmin = Math.max(45, Math.round(h / 30));
+  for (let y = 0; y < h; y++){ let x = 0; while (x < w){ if (ink[y * w + x]){ const s0 = x; while (x < w && ink[y * w + x]) x++; if (x - s0 > hmin) for (let k = s0; k < x; k++) out[y * w + k] = 0; } else x++; } }
+  for (let x = 0; x < w; x++){ let y = 0; while (y < h){ if (ink[y * w + x]){ const s0 = y; while (y < h && ink[y * w + x]) y++; if (y - s0 > vmin) for (let k = s0; k < y; k++) out[k * w + x] = 0; } else y++; } }
+  for (let i = 0, j = 0; i < p.length; i += 4, j++){ const v = out[j] ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; }
+  g.putImageData(d, 0, 0); return c;
+}
+async function icdcOcr(canvases, say){
   say('Loading the text reader (first time takes a little longer)…');
   await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
-  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading the invoice… ${Math.round(m.progress * 100)}%`); } });
+  let pass = 0;
+  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading the invoice (pass ${pass} of ${canvases.length})… ${Math.round(m.progress * 100)}%`); } });
   try {
     await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
-    const { data } = await worker.recognize(canvas);
-    return data.text;
+    const out = [];
+    for (const c of canvases){ pass++; const { data } = await worker.recognize(c); out.push(data.text); }
+    return out;
   } finally { worker.terminate(); }
 }
 
@@ -876,15 +947,17 @@ async function icdcRead(){
   if (!f){ msg.className = 'err'; msg.textContent = 'Choose the invoice PDF or photo first.'; return; }
   btn.disabled = true;
   try {
-    const text = await icdcText(f, say);
-    const r = parseIcdc(text);
+    const texts = await icdcText(f, say), text = texts.join('\n-----\n');
+    const r = mergeIcdc(texts.map(t => parseIcdc(t)));
     icdc = { date: r.date || today(), invoiceNo: r.invoiceNo || '', supplier: r.supplier || 'IML Depot', salesValue: r.salesValue, file: f.name, notes: r.notes, text,
       charges: { roundOff: r.charges.roundOff ?? '', bpf: r.charges.bpf ?? '', cess: r.charges.cess ?? '', tcs: r.charges.tcs ?? '', other: '' },
       rows: r.rows.map(x => {
         const row = { name: x.name, code: x.code, qty: x.qty ?? '', actual: x.total ?? '', caseRate: x.caseRate, pack: x.pack, ok: x.ok };
         row.itemId = icdcMatch(row);
+        if (row.itemId){ row.locked = true; } else { row.itemId = '__new'; row.newName = icdcPretty(row.name); row.newCat = icdcGuessCat(row.name); }
+        row.ml = x.ml || 750;
         // fill a gap from this item's case rate on an earlier invoice
-        const memo = row.itemId && icdcMemo['r' + row.itemId];
+        const memo = (row.itemId && row.itemId !== '__new' && icdcMemo['r' + row.itemId]) || (row.code && icdcMemo['k' + row.code]) || null;
         if (memo && !row.ok){
           if (row.qty !== '' && row.actual === ''){ row.actual = r2(memo * Number(row.qty) / (row.pack || 12)); }
           else if (row.actual !== '' && row.qty === ''){ const q = Math.round(Number(row.actual) * (row.pack || 12) / memo); if (q >= 1) row.qty = q; }
@@ -893,7 +966,7 @@ async function icdcRead(){
         }
         return row;
       }) };
-    if (!icdc.rows.length) icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '', ok: false });
+    if (!icdc.rows.length) icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '__new', newName: '', newCat: 'Whisky', ml: 750, ok: false });
     say(`Read ${r.rows.length} item row${r.rows.length === 1 ? '' : 's'} from ${f.name}. Check every row below, then save.`);
     icdcDraw();
     if ($('icdcReview')) $('icdcReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -932,7 +1005,7 @@ function icdcPaint(){
     } else chk.innerHTML = '<span class="muted">Enter the invoice Sales Value to check the total.</span>';
   }
   icdc.rows.forEach((r, i) => { const tr = $('ir' + i); if (!tr) return; const a = Number(r.actual), q = Number(r.qty);
-    const bad = !r.itemId || !(q > 0) || !(a > 0) || (!r.ok && !r.edited) || (r.caseRate && !r.edited && Math.abs(a - r2(r.caseRate * q / (r.pack || 12))) > 0.06);
+    const bad = !r.itemId || (r.itemId === '__new' && !String(r.newName || '').trim()) || !(q > 0) || !(a > 0) || (!r.ok && !r.edited) || (r.caseRate && !r.edited && Math.abs(a - r2(r.caseRate * q / (r.pack || 12))) > 0.06);
     tr.style.background = bad ? 'rgba(212,168,69,.10)' : ''; });
   const s = $('icSave'); if (s) s.textContent = `Add ${icdc.rows.length} item${icdc.rows.length === 1 ? '' : 's'} to stock`;
 }
@@ -949,7 +1022,10 @@ function icdcDraw(){
     <div class="scroll"><table><thead><tr><th>Purchase date</th><th>Item on invoice</th><th>Stock item</th><th class="num">Qty (bottles)</th><th class="num">Actual cost ₹</th><th class="num">Proportion value ₹</th><th class="num">Total cost ₹</th><th class="num">Cost / bottle ₹</th><th></th></tr></thead><tbody>
     ${icdc.rows.map((r, i) => `<tr id="ir${i}"><td style="white-space:nowrap;">${fmtD(icdc.date)}</td>
       <td style="min-width:190px;"><input value="${esc(r.name)}" onchange="RD.icdcSet(${i},'name',this.value)">${r.code ? `<div class="small muted">Brand no. ${esc(r.code)}${r.fromMemo ? ' · rate from last invoice' : ''}</div>` : (r.fromMemo ? '<div class="small muted">rate from last invoice</div>' : '')}</td>
-      <td style="min-width:180px;"><select onchange="RD.icdcSet(${i},'itemId',this.value)">${opts(r.itemId)}</select></td>
+      <td style="min-width:200px;">${r.locked ? `<select disabled>${opts(r.itemId)}</select><div class="small"><span class="ok">✓ matched</span> · <a href="#" style="color:var(--muted)" onclick="return RD.icdcUnlock(${i})">not this item?</a></div>`
+        : `<select onchange="RD.icdcSet(${i},'itemId',this.value)"><option value="__new" ${r.itemId === '__new' ? 'selected' : ''}>➕ Add as new stock item</option>${opts(r.itemId).replace('<option value="">— choose stock item —</option>', '')}</select>
+          ${r.itemId === '__new' ? `<div class="row" style="gap:6px;margin-top:6px;"><input placeholder="New item name" value="${esc(r.newName || '')}" onchange="RD.icdcSet(${i},'newName',this.value)">
+            <select onchange="RD.icdcSet(${i},'newCat',this.value)">${CATS.map(c => `<option ${c === r.newCat ? 'selected' : ''}>${c}</option>`).join('')}</select></div><div class="small" style="color:var(--amber)">New item: will be added to Inventory</div>` : ''}`}</td>
       <td class="num" style="min-width:80px;"><input type="number" min="0" step="1" value="${r.qty}" oninput="RD.icdcSet(${i},'qty',this.value)" style="text-align:right;"></td>
       <td class="num" style="min-width:110px;"><input type="number" min="0" step="any" value="${r.actual}" oninput="RD.icdcSet(${i},'actual',this.value)" style="text-align:right;"></td>
       <td class="num" id="ip${i}"></td><td class="num" id="it${i}"></td><td class="num" id="iu${i}"></td>
@@ -966,16 +1042,17 @@ function icdcDraw(){
   </div>`;
   icdcPaint();
 }
-function icdcSet(i, k, v){ const r = icdc.rows[i]; if (!r) return; r[k] = k === 'name' || k === 'itemId' ? v : (v === '' ? '' : Number(v)); if (k === 'qty' || k === 'actual') r.edited = true; icdcPaint(); }
+function icdcSet(i, k, v){ const r = icdc.rows[i]; if (!r) return; r[k] = ['name', 'itemId', 'newName', 'newCat'].includes(k) ? v : (v === '' ? '' : Number(v)); if (k === 'qty' || k === 'actual') r.edited = true; if (k === 'itemId') icdcDraw(); else icdcPaint(); }
+function icdcUnlock(i){ const r = icdc.rows[i]; if (r){ r.locked = false; icdcDraw(); } return false; }
 function icdcHead(k, v){ icdc[k] = k === 'salesValue' ? (v === '' ? null : Number(v)) : v; if (k === 'date') icdcDraw(); else icdcPaint(); }
 function icdcCharge(k, v){ icdc.charges[k] = v === '' ? '' : Number(v); icdcPaint(); }
-function icdcAdd(){ icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '', ok: false }); icdcDraw(); }
+function icdcAdd(){ icdc.rows.push({ name: '', code: '', qty: '', actual: '', itemId: '__new', newName: '', newCat: 'Whisky', ml: 750, ok: false }); icdcDraw(); }
 function icdcDel(i){ icdc.rows.splice(i, 1); icdcDraw(); }
 function icdcCancel(){ icdc = null; icdcDraw(); const m = $('icdcMsg'); if (m) m.textContent = ''; const f = $('icdcFile'); if (f) f.value = ''; }
 function icdcCsv(){
   const c = icdcCalc();
   csv([['Purchase date', 'Invoice no.', 'Item on invoice', 'Stock item', 'Qty (bottles)', 'Actual cost', 'Proportion value', 'Total cost', 'Cost per bottle'],
-    ...icdc.rows.map((r, i) => [icdc.date, icdc.invoiceNo, r.name, (byId(r.itemId) || {}).name || '', r.qty, r.actual, c.out[i].prop, c.out[i].total, c.out[i].unit]),
+    ...icdc.rows.map((r, i) => [icdc.date, icdc.invoiceNo, r.name, r.itemId === '__new' ? 'NEW: ' + (r.newName || r.name) : (byId(r.itemId) || {}).name || '', r.qty, r.actual, c.out[i].prop, c.out[i].total, c.out[i].unit]),
     ['', '', 'Total items value', '', c.qty, c.sumActual, c.extra, c.sumTotal, '']], `invoice-${icdc.invoiceNo || icdc.date}.csv`);
 }
 async function icdcSave(){
@@ -984,7 +1061,8 @@ async function icdcSave(){
   if (!icdc.date){ err.textContent = 'Choose the purchase date.'; return; }
   for (let i = 0; i < icdc.rows.length; i++){
     const r = icdc.rows[i], n = i + 1;
-    if (!r.itemId || !byId(r.itemId)){ err.textContent = `Row ${n}: choose the stock item (or remove the row). New items are added in the Inventory tab.`; return; }
+    if (r.itemId === '__new'){ if (!String(r.newName || '').trim()){ err.textContent = `Row ${n}: type a name for the new stock item.`; return; } }
+    else if (!r.itemId || !byId(r.itemId)){ err.textContent = `Row ${n}: choose the stock item (or remove the row).`; return; }
     if (!(Number(r.qty) > 0)){ err.textContent = `Row ${n}: enter the quantity.`; return; }
     if (!(Number(r.actual) >= 0) || r.actual === ''){ err.textContent = `Row ${n}: enter the actual cost.`; return; }
   }
@@ -998,29 +1076,650 @@ async function icdcSave(){
   const btn = $('icSave'); btn.disabled = true;
   const now = new Date().toISOString();
   try {
+    // new stock items first (one per distinct name), created with the purchase in the same transaction
+    const fresh = {};
+    icdc.rows.forEach(r => { if (r.itemId !== '__new') return; const key = icdcKey(r.newName); if (!fresh[key]){
+      const ex = items.find(i => icdcKey(i.name) === key);                 // same name already in Inventory: use it
+      if (ex){ r.itemId = ex.id; return; }
+      const cat = r.newCat || 'Whisky', unit = UNIT_CATS.includes(cat), ref = doc(collection(db, 'pubItems'));
+      fresh[key] = { ref, data: normItem({ name: r.newName.trim(), brand: '', category: cat, kind: unit ? 'unit' : 'spirit', volumeMl: unit ? 1 : (r.ml || 750), stock: 0, cost: 0, active: false, needsPrice: true, createdFrom: 'invoice', createdBy: me.name, createdAt: now }) }; }
+      r.itemId = fresh[key] ? fresh[key].ref.id : r.itemId; r.isNew = !!fresh[key]; });
+    const freshById = {}; Object.values(fresh).forEach(f => freshById[f.ref.id] = f);
+    const itemOf = id => byId(id) || (freshById[id] && { id, ...freshById[id].data });
     await runTransaction(db, async tx => {
       const ids = [...new Set(icdc.rows.map(r => r.itemId))], snaps = {};
-      for (const id of ids) snaps[id] = await tx.get(doc(db, 'pubItems', id));
-      const stock = {}; ids.forEach(id => stock[id] = snaps[id].data().stock || 0);
+      for (const id of ids) if (!freshById[id]) snaps[id] = await tx.get(doc(db, 'pubItems', id));
+      ids.forEach(id => { if (!freshById[id] && !snaps[id].exists()) throw new Error('GONE'); });
+      const stock = {}; ids.forEach(id => stock[id] = freshById[id] ? 0 : (snaps[id].data().stock || 0));
       const lastUnit = {};
       icdc.rows.forEach((r, i) => {
-        const it = byId(r.itemId), q = Number(r.qty), add = q * (isSpirit(it) ? it.volumeMl : 1), o = c.out[i];
+        const it = itemOf(r.itemId), q = Number(r.qty), add = q * (isSpirit(it) ? it.volumeMl : 1), o = c.out[i];
         stock[r.itemId] = r2(stock[r.itemId] + add); lastUnit[r.itemId] = o.unit;
         tx.set(doc(collection(db, 'pubPurchases')), { date: icdc.date, itemId: r.itemId, name: it.name, invoiceName: r.name, qty: q, actualCost: r2(Number(r.actual)), propValue: o.prop, cost: o.total, unitCost: o.unit,
           supplier: icdc.supplier, invoice: icdc.invoiceNo, source: 'invoice', by: me.name, at: now });
         tx.set(doc(collection(db, 'pubStockLog')), { itemId: r.itemId, name: it.name, delta: add, reason: 'purchase', ref: icdc.invoiceNo, by: me.name, at: now });
       });
-      ids.forEach(id => tx.update(doc(db, 'pubItems', id), { stock: stock[id], ...(lastUnit[id] ? { cost: lastUnit[id] } : {}) }));
+      ids.forEach(id => { if (freshById[id]) tx.set(freshById[id].ref, { ...freshById[id].data, stock: stock[id], cost: lastUnit[id] || 0 });
+        else tx.update(doc(db, 'pubItems', id), { stock: stock[id], ...(lastUnit[id] ? { cost: lastUnit[id] } : {}) }); });
     });
     // remember brand numbers, names and case rates for the next invoice
-    icdc.rows.forEach(r => { if (r.code) icdcMemo['c' + r.code] = r.itemId; icdcMemo['n' + icdcKey(r.name).slice(0, 18)] = r.itemId; const q = Number(r.qty), a = Number(r.actual); if (q > 0 && a > 0) icdcMemo['r' + r.itemId] = r2(a * (r.pack || 12) / q); });
+    icdc.rows.forEach(r => { if (r.code) icdcMemo['c' + r.code] = r.itemId; icdcMemo['n' + icdcKey(r.name).slice(0, 18)] = r.itemId; const q = Number(r.qty), a = Number(r.actual); if (q > 0 && a > 0){ icdcMemo['r' + r.itemId] = r2(a * (r.pack || 12) / q); if (r.code) icdcMemo['k' + r.code] = icdcMemo['r' + r.itemId]; } });
     icdcRemember();
-    const n = icdc.rows.length; icdc = null; icdcDraw();
-    const m = $('icdcMsg'); if (m){ m.className = 'small ok'; m.textContent = `✓ Added ${n} item${n === 1 ? '' : 's'} to stock.`; }
+    const n = icdc.rows.length, nNew = Object.keys(fresh).length; icdc = null; icdcDraw();
+    const m = $('icdcMsg'); if (m){ m.className = 'small ok'; m.textContent = `✓ Added ${n} item${n === 1 ? '' : 's'} to stock.` + (nNew ? ` ${nNew} new item${nNew === 1 ? ' was' : 's were'} created in Inventory: the admin sets the selling price, then ticks "Available for sale".` : ''); }
     const f = $('icdcFile'); if (f) f.value = '';
     loadPurch();
+  } catch(e){ console.error(e); icdc.rows.forEach(r => { if (r.isNew){ r.itemId = '__new'; r.isNew = false; } }); err.textContent = e.message === 'GONE' ? 'A chosen stock item was deleted. Refresh the page and try again.' : 'Could not save. Please try again.'; btn.disabled = false; }
+}
+
+
+// ================= LETTERHEAD (offer letters, payslips, all staff communication) =================
+const HR_DEFAULT = {
+  coName: 'TROJAN PUB & KITCHEN', addr1: '4th Floor, Lulu Mall,', addr2: 'Kukatpally, Hyderabad - 500072,', addr3: 'Telangana, India', phone: '+91 95816 66266', email: '', gstin: '',
+  signName: '', signTitle: 'Proprietor / Authorised Signatory', weekOffPaid: true, otRate: 0
+};
+let hrSet = { ...HR_DEFAULT }, staffDir = [], employees = [];
+const DESIGNATIONS = ['General Manager', 'Floor Manager', 'Bar Manager', 'Supervisor', 'Captain', 'Steward / Waiter', 'Bartender', 'Bar Back', 'Head Chef', 'Chef de Partie', 'Commis', 'Kitchen Helper', 'Dishwasher', 'Cashier', 'Host / Hostess', 'Security / Bouncer', 'Housekeeping', 'DJ', 'Accountant', 'Store Keeper', 'Other'];
+const DEPTS = ['Management', 'Service', 'Bar', 'Kitchen', 'Accounts', 'Security', 'Housekeeping', 'Entertainment', 'Stores'];
+const DOC_TYPES = ['Aadhaar card', 'PAN card', 'Photograph', 'Educational certificate', 'Experience / relieving letter', 'Previous payslips', 'Address proof', 'Bank passbook / cancelled cheque', 'Police verification', 'Medical / fitness certificate', 'Signed offer letter', 'Other'];
+const ATT = { P: 'Present', HD: 'Half day', A: 'Absent', L: 'Paid leave', WO: 'Week off' };
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = ym => { const [y, m] = ym.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; };
+const daysIn = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+
+function letterHead(){
+  const h = hrSet;
+  return `<div style="display:flex;align-items:center;gap:18px;border-bottom:3px solid #b88a2f;padding-bottom:12px;margin-bottom:22px;">
+    <img src="trojan-logo.jpg" alt="" style="width:92px;height:92px;border-radius:10px;object-fit:cover;">
+    <div style="flex:1;"><div style="font-family:Oswald,Georgia,serif;font-size:26px;font-weight:700;letter-spacing:.08em;color:#1a1f2b;">${esc(h.coName)}</div>
+      <div style="font-size:12.5px;color:#444;line-height:1.5;">${esc(h.addr1)} ${esc(h.addr2)}<br>${esc(h.addr3)} · Phone: ${esc(h.phone)}${h.email ? ' · ' + esc(h.email) : ''}${h.gstin ? '<br>GSTIN: ' + esc(h.gstin) : ''}</div></div></div>`;
+}
+function letterFoot(){ return `<div style="margin-top:28px;border-top:1px solid #d9c38a;padding-top:6px;font-size:10.5px;color:#777;text-align:center;">${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</div>`; }
+function paper(inner){ return `<div class="paper" style="background:#fff;color:#1a1a1a;width:794px;max-width:100%;padding:44px 52px;font-family:Inter,Arial,sans-serif;font-size:13.5px;line-height:1.55;box-sizing:border-box;">${letterHead()}${inner}${letterFoot()}</div>`; }
+
+function words(n){                                    // Indian number to words (rupees)
+  n = Math.round(Number(n) || 0); if (!n) return 'Zero';
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : '');
+  const three = x => (x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + (x % 100 ? two(x % 100) : '');
+  const parts = []; const cr = Math.floor(n / 1e7); n %= 1e7; const lk = Math.floor(n / 1e5); n %= 1e5; const th = Math.floor(n / 1000); n %= 1000;
+  if (cr) parts.push(three(cr) + ' Crore'); if (lk) parts.push(two(lk) + ' Lakh'); if (th) parts.push(two(th) + ' Thousand'); if (n) parts.push(three(n));
+  return parts.join(' ');
+}
+async function toPdf(html, name){
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
+  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;';
+  host.innerHTML = html; document.body.appendChild(host);
+  try {
+    await Promise.all([...host.querySelectorAll('img')].map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
+    const blob = await html2pdf().set({ margin: 0, filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'pt', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } }).from(host.firstElementChild).outputPdf('blob');
+    return new File([blob], name, { type: 'application/pdf' });
+  } finally { host.remove(); }
+}
+function downloadFile(file){ const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); }
+async function sharePdf(file, text){
+  if (navigator.canShare && navigator.canShare({ files: [file] })){ try { await navigator.share({ files: [file], text, title: file.name }); return true; } catch(e){ if (e.name === 'AbortError') return true; } }
+  downloadFile(file); return false;
+}
+const waNum = p => { let d = String(p || '').replace(/\D/g, ''); if (d.length === 10) d = '91' + d; return d; };
+function openWa(phone, text){ const n = waNum(phone); window.open(`https://wa.me/${n}?text=${encodeURIComponent(text)}`, '_blank'); }
+function printHtml(html){ $('printArea').innerHTML = `<div style="background:#fff">${html}</div>`; $('printArea').classList.remove('hidden'); window.print(); setTimeout(() => $('printArea').classList.add('hidden'), 500); }
+
+// file -> compressed data URL (images) or data URL (small PDFs), to keep documents inside Firestore
+async function fileToStored(file){
+  if (/^image\//.test(file.type)){
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = URL.createObjectURL(file); });
+    let max = 1600, q = 0.75, url = '';
+    for (let k = 0; k < 6; k++){
+      const sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      url = c.toDataURL('image/jpeg', q); if (url.length < 850000) break; max = Math.round(max * 0.8); q = Math.max(0.5, q - 0.07);
+    }
+    return { mime: 'image/jpeg', data: url, size: Math.round(url.length * 0.75) };
+  }
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)){
+    if (file.size > 700 * 1024) throw new Error('PDF_BIG');
+    const url = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
+    return { mime: 'application/pdf', data: url, size: file.size };
+  }
+  throw new Error('TYPE');
+}
+
+// ================= HRMS (admin) =================
+let hrView = 'emp', empQ = '', empShowLeft = false;
+function rHrms(){
+  const tabs = [['emp', 'Employees'], ['att', 'Attendance'], ['pay', 'Payroll & payslips'], ['offer', 'Offer letter'], ['hrset', 'Letterhead & settings']];
+  $('v-hrms').innerHTML = `<div class="chips" style="margin-bottom:14px;">${tabs.map(([k, l]) => `<span class="chip ${hrView === k ? 'on' : ''}" onclick="RD.hrGo('${k}')">${l}</span>`).join('')}</div><div id="hrBody"></div>`;
+  ({ emp: hrEmp, att: () => attDraw('hrBody'), pay: hrPay, offer: hrOffer, hrset: hrSettings })[hrView]();
+}
+function hrGo(k){ hrView = k; rHrms(); }
+
+// ----- employees -----
+function hrEmp(){
+  const q = empQ.toLowerCase();
+  const list = employees.filter(e => (empShowLeft || e.status !== 'Left') && (!q || [e.code, e.name, e.designation, e.department, e.phone].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const act = employees.filter(e => e.status !== 'Left');
+  $('hrBody').innerHTML = `<div class="stats"><div class="stat"><small>Active staff</small><strong>${act.length}</strong></div><div class="stat"><small>Monthly salary bill</small><strong>${inr(act.reduce((s, e) => s + (Number(e.gross) || 0), 0))}</strong></div>
+      <div class="stat"><small>On notice</small><strong>${employees.filter(e => e.status === 'On notice').length}</strong></div><div class="stat"><small>Joined this month</small><strong>${employees.filter(e => (e.doj || '').slice(0, 7) === today().slice(0, 7)).length}</strong></div></div>
+    <div class="toolbar"><div class="field" style="min-width:220px;"><label>Search</label><input value="${esc(empQ)}" placeholder="Name, code, role, phone" oninput="RD.empSearch(this.value)"></div>
+      <label class="small" style="align-self:end;margin-bottom:12px;"><input type="checkbox" style="width:auto" ${empShowLeft ? 'checked' : ''} onchange="RD.empLeft(this.checked)"> Show staff who left</label>
+      <div style="margin-left:auto;display:flex;gap:8px;align-self:end;margin-bottom:12px;"><button class="btn sec" onclick="RD.empCsv()">Export CSV</button><button class="btn" onclick="RD.empForm()">+ Add employee</button></div></div>
+    <div class="card scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Designation</th><th>Department</th><th>Joined</th><th>Phone</th><th class="num">Gross / month</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.length ? list.map(e => `<tr><td>${esc(e.code)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.designation)}</td><td>${esc(e.department)}</td><td>${fmtD(e.doj)}</td><td>${esc(e.phone || '')}</td><td class="num">${inr(e.gross || 0)}</td>
+      <td><span class="badge ${e.status === 'Active' ? 'b-ok' : e.status === 'Left' ? 'b-bad' : 'b-warn'}">${esc(e.status || 'Active')}</span></td>
+      <td style="white-space:nowrap;"><button class="btn sec sm" onclick="RD.empForm('${e.id}')">Open</button> <button class="btn sec sm" onclick="RD.offerFor('${e.id}')">Offer letter</button></td></tr>`).join('')
+      : '<tr><td colspan="9" class="muted">No employees yet. Click “+ Add employee”.</td></tr>'}</tbody></table></div>`;
+}
+function empSearch(v){ empQ = v; hrEmp(); const i = document.querySelector('#hrBody input'); if (i){ i.focus(); i.setSelectionRange(v.length, v.length); } }
+function empLeft(v){ empShowLeft = v; hrEmp(); }
+function nextCode(){ const n = employees.map(e => Number(String(e.code || '').replace(/\D/g, '')) || 0); return 'TP' + String((n.length ? Math.max(...n) : 0) + 1).padStart(4, '0'); }
+let empDocsQueue = [], empDocsList = [];
+async function empForm(id){
+  const e = id ? employees.find(x => x.id === id) : { code: nextCode(), status: 'Active', employmentType: 'Full-time', probation: 3, weeklyOff: 'Tuesday', payMode: 'Bank transfer', doj: today(), food: 'Yes', accommodation: 'No', shift: '5:00 PM – 1:00 AM' };
+  empDocsQueue = []; empDocsList = [];
+  const f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="e_${k}" type="${t}" value="${esc(e[k] ?? '')}" ${extra}></div>`;
+  const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="e_${k}">${opts.map(o => `<option ${String(e[k] ?? '') === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+  openModal(`<h3>${id ? esc(e.name) + ' · ' + esc(e.code) : 'Add employee'}</h3>
+    <div class="small muted" style="margin:-6px 0 12px;">Fields marked * are required. Everything here is visible only to the admin.</div>
+    <h3 style="font-size:15px;color:var(--amber)">Personal</h3>
+    <div class="row">${f('name', 'Full name *')}${s('gender', 'Gender', ['', 'Male', 'Female', 'Other'])}${f('dob', 'Date of birth', 'date')}${s('blood', 'Blood group', ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])}</div>
+    <div class="row">${f('phone', 'Mobile *', 'tel')}${f('whatsapp', 'WhatsApp number', 'tel', 'placeholder="Same as mobile if empty"')}${f('email', 'Email', 'email')}</div>
+    <div class="row">${f('address', 'Current address')}${f('permAddress', 'Permanent address')}</div>
+    <div class="row">${f('emgName', 'Emergency contact name')}${f('emgPhone', 'Emergency contact phone', 'tel')}${f('emgRel', 'Relationship')}</div>
+    <h3 style="font-size:15px;color:var(--amber);margin-top:8px;">Job</h3>
+    <div class="row">${f('code', 'Employee code')}${s('designation', 'Designation *', ['', ...DESIGNATIONS])}${s('department', 'Department *', ['', ...DEPTS])}${s('employmentType', 'Employment type', ['Full-time', 'Part-time', 'Contract', 'Trainee', 'Intern'])}</div>
+    <div class="row">${f('doj', 'Date of joining *', 'date')}${f('probation', 'Probation (months)', 'number', 'min="0" max="12"')}${f('shift', 'Shift timing')}${s('weeklyOff', 'Weekly off', ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Rotational'])}</div>
+    <div class="row">${f('reportsTo', 'Reports to')}${s('status', 'Status', ['Active', 'On probation', 'On notice', 'Left'])}${f('dol', 'Date of leaving', 'date')}${f('exitReason', 'Exit reason')}</div>
+    <h3 style="font-size:15px;color:var(--amber);margin-top:8px;">Salary & bank</h3>
+    <div class="row">${f('gross', 'Monthly gross salary ₹ *', 'number', 'min="0" step="any" oninput="RD.empSplit()"')}${f('basic', 'Basic ₹', 'number', 'min="0" step="any"')}${f('hra', 'HRA ₹', 'number', 'min="0" step="any"')}${f('allow', 'Other allowance ₹', 'number', 'min="0" step="any"')}</div>
+    <div class="row">${f('otRate', 'Overtime rate ₹ / hour', 'number', 'min="0" step="any"')}${s('food', 'Food on duty', ['Yes', 'No'])}${s('accommodation', 'Accommodation', ['No', 'Yes'])}${s('payMode', 'Salary paid by', ['Bank transfer', 'UPI', 'Cash', 'Cheque'])}</div>
+    <div class="row">${f('bankName', 'Bank name')}${f('bankAc', 'Account number')}${f('ifsc', 'IFSC')}${f('upi', 'UPI ID')}</div>
+    <h3 style="font-size:15px;color:var(--amber);margin-top:8px;">Identity, education & experience</h3>
+    <div class="row">${f('aadhaar', 'Aadhaar number', 'text', 'maxlength="14"')}${f('pan', 'PAN', 'text', 'maxlength="10" style="text-transform:uppercase"')}${s('policeVerif', 'Police verification', ['Pending', 'Done', 'Not required'])}</div>
+    <div class="row">${f('education', 'Highest education')}${f('prevEmployer', 'Previous employer')}${f('expYears', 'Experience (years)', 'number', 'min="0" step="0.5"')}${f('prevSalary', 'Last salary ₹', 'number', 'min="0" step="any"')}</div>
+    <div class="field"><label>Notes</label><input id="e_notes" value="${esc(e.notes || '')}"></div>
+    <h3 style="font-size:15px;color:var(--amber);margin-top:8px;">Documents</h3>
+    <div class="small muted" style="margin-bottom:8px;">Aadhaar, PAN, photo, educational certificates, experience letters and so on. Photos are compressed automatically; PDFs up to 700 KB.</div>
+    <div class="row" style="align-items:end;"><div class="field"><label>Document type</label><select id="dType">${DOC_TYPES.map(t => `<option>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>File (photo or PDF)</label><input type="file" id="dFile" accept="image/*,application/pdf" multiple></div>
+      <div class="field"><button class="btn sec block" onclick="RD.docAdd('${id || ''}')">Add document</button></div></div>
+    <div id="docList" class="small muted">${id ? 'Loading documents…' : 'No documents added yet.'}</div>
+    <div class="err" id="eErr2" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn" id="eSave" onclick="RD.empSave('${id || ''}')">${id ? 'Save changes' : 'Add employee'}</button>
+      ${id ? `<button class="btn sec" onclick="RD.offerFor('${id}')">Offer letter</button>` : ''}<button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
+  document.querySelector('#modalHost .box').style.maxWidth = '980px';
+  if (id) docsLoad(id);
+}
+function empSplit(){ const g = Number($('e_gross').value) || 0; $('e_basic').value = Math.round(g * 0.5); $('e_hra').value = Math.round(g * 0.2); $('e_allow').value = g - Math.round(g * 0.5) - Math.round(g * 0.2); }
+async function docsLoad(id){
+  try { const s = await getDocs(query(collection(db, 'pubEmpDocs'), where('empId', '==', id))); empDocsList = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || '').localeCompare(b.at || '')); }
+  catch(e){ console.error(e); empDocsList = []; }
+  docsDraw(id);
+}
+function docsDraw(id){
+  const el = $('docList'); if (!el) return;
+  const all = [...empDocsList.map(d => ({ ...d, saved: true })), ...empDocsQueue.map((d, i) => ({ ...d, q: i }))];
+  el.className = 'small';
+  el.innerHTML = all.length ? `<table><tbody>${all.map(d => `<tr><td>${esc(d.type)}</td><td>${esc(d.fileName)}</td><td class="num">${Math.round((d.size || 0) / 1024)} KB</td><td>${d.saved ? '<span class="ok">saved</span>' : '<span style="color:var(--amber)">will be saved with the employee</span>'}</td>
+    <td style="white-space:nowrap;">${d.saved ? `<button class="btn sec sm" onclick="RD.docView('${d.id}')">View</button> <button class="btn sec sm" onclick="RD.docDel('${d.id}','${id}')">Delete</button>` : `<button class="btn sec sm" onclick="RD.docUnq(${d.q},'${id}')">Remove</button>`}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">No documents added yet.</span>';
+}
+async function docAdd(id){
+  const files = [...($('dFile').files || [])], type = $('dType').value, err = $('eErr2'); err.textContent = '';
+  if (!files.length){ err.textContent = 'Choose a photo or PDF first.'; return; }
+  for (const f of files){
+    try {
+      const st = await fileToStored(f), rec = { type, fileName: f.name, ...st };
+      if (id){ await setDoc(doc(collection(db, 'pubEmpDocs')), { empId: id, ...rec, by: me.name, at: new Date().toISOString() }); }
+      else empDocsQueue.push(rec);
+    } catch(e){ console.error(e); err.textContent = e.message === 'PDF_BIG' ? `${f.name}: PDF is larger than 700 KB. Scan at lower quality, or upload photos of the pages.` : e.message === 'TYPE' ? `${f.name}: only photos and PDFs can be uploaded.` : `${f.name}: could not save. Try again.`; }
+  }
+  $('dFile').value = '';
+  if (id) docsLoad(id); else docsDraw(id);
+}
+function docUnq(i, id){ empDocsQueue.splice(i, 1); docsDraw(id); }
+async function docDel(docId, id){ if (!confirm('Delete this document?')) return; try { await deleteDoc(doc(db, 'pubEmpDocs', docId)); docsLoad(id); } catch(e){ alert('Could not delete.'); } }
+function docView(docId){
+  const d = empDocsList.find(x => x.id === docId); if (!d) return;
+  const w = window.open('', '_blank'); if (!w){ alert('Allow pop-ups to view documents.'); return; }
+  w.document.write(d.mime === 'application/pdf' ? `<title>${esc(d.fileName)}</title><iframe src="${d.data}" style="border:0;width:100%;height:100vh"></iframe>` : `<title>${esc(d.fileName)}</title><img src="${d.data}" style="max-width:100%">`);
+}
+async function empSave(id){
+  const err = $('eErr2'); err.textContent = '';
+  const g = k => ($('e_' + k) || {}).value, n = k => Math.max(0, Number(g(k)) || 0);
+  const data = {};
+  ['name', 'gender', 'dob', 'blood', 'phone', 'whatsapp', 'email', 'address', 'permAddress', 'emgName', 'emgPhone', 'emgRel', 'code', 'designation', 'department', 'employmentType', 'doj', 'shift', 'weeklyOff', 'reportsTo', 'status', 'dol', 'exitReason', 'food', 'accommodation', 'payMode', 'bankName', 'bankAc', 'ifsc', 'upi', 'aadhaar', 'pan', 'policeVerif', 'education', 'prevEmployer', 'notes']
+    .forEach(k => data[k] = String(g(k) ?? '').trim());
+  ['probation', 'gross', 'basic', 'hra', 'allow', 'otRate', 'expYears', 'prevSalary'].forEach(k => data[k] = n(k));
+  data.pan = data.pan.toUpperCase(); data.ifsc = data.ifsc.toUpperCase(); if (!data.whatsapp) data.whatsapp = data.phone;
+  if (data.name.length < 2) return err.textContent = 'Enter the full name.';
+  if (!/^\+?\d[\d\s-]{8,}$/.test(data.phone)) return err.textContent = 'Enter a valid mobile number.';
+  if (!data.designation || !data.department) return err.textContent = 'Choose the designation and department.';
+  if (!data.doj) return err.textContent = 'Enter the date of joining.';
+  if (!data.gross) return err.textContent = 'Enter the monthly gross salary.';
+  if (data.basic + data.hra + data.allow === 0){ data.basic = Math.round(data.gross * 0.5); data.hra = Math.round(data.gross * 0.2); data.allow = data.gross - data.basic - data.hra; }
+  if (Math.abs(data.basic + data.hra + data.allow - data.gross) > 1) return err.textContent = `Basic + HRA + Other allowance (${inr(data.basic + data.hra + data.allow)}) must equal the gross salary (${inr(data.gross)}).`;
+  if (data.aadhaar && !/^\d{4}\s?\d{4}\s?\d{4}$/.test(data.aadhaar)) return err.textContent = 'Aadhaar should be 12 digits.';
+  if (data.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(data.pan)) return err.textContent = 'PAN should look like ABCDE1234F.';
+  if (data.status === 'Left' && !data.dol) return err.textContent = 'Enter the date of leaving.';
+  if (employees.some(e => e.code === data.code && e.id !== id)) return err.textContent = 'This employee code is already used.';
+  const btn = $('eSave'); btn.disabled = true;
+  try {
+    const ref = id ? doc(db, 'pubEmployees', id) : doc(collection(db, 'pubEmployees'));
+    const now = new Date().toISOString();
+    const base = id ? { ...employees.find(e => e.id === id) } : { createdAt: now, createdBy: me.name }; delete base.id;
+    await setDoc(ref, { ...base, ...data, updatedAt: now, updatedBy: me.name });
+    await setDoc(doc(db, 'pubStaffDir', ref.id), { code: data.code, name: data.name, designation: data.designation, department: data.department, weeklyOff: data.weeklyOff, active: data.status !== 'Left', doj: data.doj, dol: data.dol || '' });
+    for (const d of empDocsQueue) await setDoc(doc(collection(db, 'pubEmpDocs')), { empId: ref.id, ...d, by: me.name, at: now });
+    empDocsQueue = [];
+    closeModal();
   } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; btn.disabled = false; }
 }
+function empCsv(){
+  const cols = [['code', 'Code'], ['name', 'Name'], ['designation', 'Designation'], ['department', 'Department'], ['employmentType', 'Type'], ['doj', 'Date of joining'], ['status', 'Status'], ['dol', 'Date of leaving'], ['phone', 'Mobile'], ['whatsapp', 'WhatsApp'], ['email', 'Email'], ['gross', 'Gross'], ['basic', 'Basic'], ['hra', 'HRA'], ['allow', 'Other allowance'], ['payMode', 'Paid by'], ['bankName', 'Bank'], ['bankAc', 'Account'], ['ifsc', 'IFSC'], ['upi', 'UPI'], ['shift', 'Shift'], ['weeklyOff', 'Weekly off'], ['education', 'Education'], ['prevEmployer', 'Previous employer'], ['expYears', 'Experience (yrs)']];
+  csv([cols.map(c => c[1]), ...employees.map(e => cols.map(c => e[c[0]] ?? ''))], `trojan-staff-${today()}.csv`);
+}
+
+// ----- attendance (admin in HRMS, manager in its own tab) -----
+let attDay = null, attData = null, attHost = 'v-att';
+function rAtt(){ attDraw('v-att'); }
+async function attDraw(host){
+  attHost = host; attDay = attDay || today();
+  const el = $(host); if (!el) return;
+  const canEdit = isAdmin() || attDay === today();
+  el.innerHTML = `<div class="toolbar"><div class="field"><label>Date</label><input type="date" value="${attDay}" max="${today()}" onchange="RD.attSet(this.value)"></div>
+    <div class="small muted" style="align-self:end;margin-bottom:14px;">${canEdit ? (isAdmin() ? 'Admin: any day can be corrected.' : 'Mark today’s attendance. Earlier days are view-only.') : '🔒 Earlier day: view only.'}</div></div><div id="attBox" class="card">Loading…</div>`;
+  try { const s = await getDoc(doc(db, 'pubAttendance', attDay)); attData = s.exists() ? s.data() : { date: attDay, marks: {} }; }
+  catch(e){ console.error(e); $('attBox').innerHTML = '<div class="err">Could not load attendance.</div>'; return; }
+  attPaint();
+}
+function attStaff(){ return staffDir.filter(s => (s.doj || '') <= attDay && (s.active || (s.dol && s.dol >= attDay))).sort((a, b) => String(a.code).localeCompare(String(b.code))); }
+function attPaint(){
+  const box = $('attBox'); if (!box) return;
+  const canEdit = isAdmin() || attDay === today(), list = attStaff(), m = attData.marks || {};
+  const wd = new Date(attDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' });
+  const cnt = {}; Object.keys(ATT).forEach(k => cnt[k] = 0); list.forEach(s => { const x = m[s.id]; if (x && cnt[x.s] != null) cnt[x.s]++; });
+  box.innerHTML = `<h3>${fmtD(attDay)} · ${wd}</h3>
+    <div class="stats">${Object.entries(ATT).map(([k, l]) => `<div class="stat"><small>${l}</small><strong>${cnt[k]}</strong></div>`).join('')}<div class="stat"><small>Not marked</small><strong>${list.length - Object.values(cnt).reduce((a, b) => a + b, 0)}</strong></div></div>
+    ${canEdit ? `<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;"><button class="btn sec sm" onclick="RD.attAll('P')">Mark everyone not marked as Present</button><button class="btn sec sm" onclick="RD.attAll('WO', true)">Week off for staff whose off day is ${wd}</button></div>` : ''}
+    <div class="scroll"><table><thead><tr><th>Code</th><th>Name</th><th>Designation</th><th>Status</th><th>In</th><th>Out</th><th class="num">OT hrs</th><th>Note</th></tr></thead><tbody>
+    ${list.length ? list.map(s => { const x = m[s.id] || {}; const dis = canEdit ? '' : 'disabled';
+      return `<tr><td>${esc(s.code)}</td><td><b>${esc(s.name)}</b>${s.weeklyOff === wd ? ' <span class="badge">off day</span>' : ''}</td><td>${esc(s.designation)}</td>
+        <td style="white-space:nowrap;">${Object.keys(ATT).map(k => `<button class="btn sm ${x.s === k ? '' : 'sec'}" style="padding:4px 8px;margin:1px;" ${dis} title="${ATT[k]}" onclick="RD.attMark('${s.id}','s','${k}')">${k}</button>`).join('')}</td>
+        <td><input type="time" style="width:110px" value="${esc(x.in || '')}" ${dis} onchange="RD.attMark('${s.id}','in',this.value)"></td><td><input type="time" style="width:110px" value="${esc(x.out || '')}" ${dis} onchange="RD.attMark('${s.id}','out',this.value)"></td>
+        <td class="num"><input type="number" min="0" step="0.5" style="width:70px;text-align:right" value="${x.ot || ''}" ${dis} onchange="RD.attMark('${s.id}','ot',this.value)"></td>
+        <td><input style="min-width:120px" value="${esc(x.note || '')}" ${dis} onchange="RD.attMark('${s.id}','note',this.value)"></td></tr>`; }).join('')
+      : '<tr><td colspan="8" class="muted">No staff yet. The admin adds employees in HRMS.</td></tr>'}</tbody></table></div>
+    ${canEdit ? `<div class="err" id="attErr"></div><button class="btn" id="attSave" onclick="RD.attSave()">Save attendance</button> <span class="small muted" id="attMsg">${attData.updatedAt ? 'Last saved ' + fmtT(attData.updatedAt) + ' by ' + esc(attData.updatedBy || '') : ''}</span>` : ''}
+    <div class="small muted" style="margin-top:8px;">P Present · HD Half day · A Absent · L Paid leave · WO Week off</div>`;
+}
+function attSet(v){ attDay = v || today(); attDraw(attHost); }
+function attMark(id, k, v){ const m = attData.marks = attData.marks || {}; m[id] = { ...(m[id] || {}), [k]: k === 'ot' ? (Number(v) || 0) : v }; if (k === 's') attPaint(); const msg = $('attMsg'); if (msg) msg.textContent = 'Not saved yet'; }
+function attAll(code, offOnly){
+  const wd = new Date(attDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' }), m = attData.marks = attData.marks || {};
+  attStaff().forEach(s => { if (offOnly ? s.weeklyOff === wd : !(m[s.id] && m[s.id].s)) m[s.id] = { ...(m[s.id] || {}), s: code }; }); attPaint();
+}
+async function attSave(){
+  const btn = $('attSave'), err = $('attErr'); btn.disabled = true; err.textContent = '';
+  try { const now = new Date().toISOString(); await setDoc(doc(db, 'pubAttendance', attDay), { date: attDay, marks: attData.marks || {}, updatedBy: me.name, updatedAt: now }); attData.updatedAt = now; attData.updatedBy = me.name; attPaint(); }
+  catch(e){ console.error(e); err.textContent = isAdmin() ? 'Could not save. Please try again.' : 'Could not save. Only today’s attendance can be saved.'; btn.disabled = false; }
+}
+
+// ----- payroll & payslips -----
+let payMonth = null, payRun = null;
+function prevMonth(){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return isoDate(d).slice(0, 7); }
+async function hrPay(){
+  payMonth = payMonth || prevMonth();
+  $('hrBody').innerHTML = `<div class="toolbar"><div class="field"><label>Month</label><input type="month" value="${payMonth}" max="${today().slice(0, 7)}" onchange="RD.payM(this.value)"></div>
+    <div class="small muted" style="align-self:end;margin-bottom:14px;">Pay = gross × paid days ÷ days in month, plus overtime and incentives, minus advances, fines and other deductions.</div></div><div id="payBox" class="card">Loading…</div>`;
+  try {
+    const ps = await getDoc(doc(db, 'pubPayroll', payMonth));
+    const att = await getDocs(query(collection(db, 'pubAttendance'), where('date', '>=', payMonth + '-01'), where('date', '<=', payMonth + '-31')));
+    payRun = payCompute(ps.exists() ? ps.data() : null, att.docs.map(d => d.data()));
+  } catch(e){ console.error(e); $('payBox').innerHTML = '<div class="err">Could not load payroll.</div>'; return; }
+  payPaint();
+}
+function payM(v){ payMonth = v; hrPay(); }
+function payCompute(saved, attDocs){
+  const D = daysIn(payMonth), first = payMonth + '-01', last = payMonth + '-' + String(D).padStart(2, '0');
+  const staff = employees.filter(e => (e.doj || '') <= last && (e.status !== 'Left' || (e.dol || '') >= first));
+  const rows = {};
+  staff.forEach(e => {
+    const c = { P: 0, HD: 0, A: 0, L: 0, WO: 0, ot: 0, marked: 0 };
+    attDocs.forEach(a => { const x = (a.marks || {})[e.id]; if (!x || !x.s) return; c[x.s] = (c[x.s] || 0) + 1; c.marked++; c.ot += Number(x.ot) || 0; });
+    const end = last < today() ? last : today(), from = e.doj > first ? e.doj : first, to = e.status === 'Left' && e.dol && e.dol < end ? e.dol : end;
+    const span = Math.max(0, Math.round((new Date(to) - new Date(from)) / 864e5) + 1);
+    const auto = Math.min(span, c.P + c.HD * 0.5 + c.L + (hrSet.weekOffPaid ? c.WO : 0));
+    const sv = saved && saved.rows && saved.rows[e.id];
+    rows[e.id] = { empId: e.id, code: e.code, name: e.name, designation: e.designation, department: e.department, doj: e.doj, gross: e.gross || 0, basic: e.basic || 0, hra: e.hra || 0, allow: e.allow || 0, otRate: e.otRate || hrSet.otRate || 0,
+      whatsapp: e.whatsapp || e.phone, bankAc: e.bankAc || '', bankName: e.bankName || '', ifsc: e.ifsc || '', upi: e.upi || '', payMode: e.payMode || '',
+      counts: c, span, autoDays: auto, paidDays: sv ? sv.paidDays : auto, otHrs: sv ? sv.otHrs : c.ot, incentive: sv ? sv.incentive : 0, advance: sv ? sv.advance : 0, fine: sv ? sv.fine : 0, otherDed: sv ? sv.otherDed : 0, remarks: sv ? sv.remarks : '' };
+    if (sv && saved.status === 'final') Object.assign(rows[e.id], sv);          // a finalised month keeps exactly what was paid
+  });
+  return { month: payMonth, D, status: saved ? saved.status : 'new', rows, savedAt: saved && saved.savedAt, savedBy: saved && saved.savedBy };
+}
+function payCalc(r, D){
+  const f = Math.min(1, (Number(r.paidDays) || 0) / D);
+  const basic = Math.round(r.basic * f), hra = Math.round(r.hra * f), allow = Math.round(r.allow * f), ot = Math.round((Number(r.otHrs) || 0) * (Number(r.otRate) || 0)), inc = Math.round(Number(r.incentive) || 0);
+  const earn = basic + hra + allow + ot + inc, ded = Math.round((Number(r.advance) || 0) + (Number(r.fine) || 0) + (Number(r.otherDed) || 0));
+  return { basic, hra, allow, ot, inc, earn, ded, net: Math.max(0, earn - ded), lop: r2(D - (Number(r.paidDays) || 0)) };
+}
+function payPaint(){
+  const box = $('payBox'); if (!box || !payRun) return;
+  const fin = payRun.status === 'final', rows = Object.values(payRun.rows).sort((a, b) => String(a.code).localeCompare(String(b.code))), D = payRun.D;
+  const T = rows.reduce((t, r) => { const c = payCalc(r, D); t.earn += c.earn; t.ded += c.ded; t.net += c.net; return t; }, { earn: 0, ded: 0, net: 0 });
+  const inp = (r, k, w = 80, step = 'any') => fin ? `${esc(r[k] ?? '')}` : `<input type="number" min="0" step="${step}" style="width:${w}px;text-align:right" value="${r[k] ?? ''}" oninput="RD.paySet('${r.empId}','${k}',this.value)">`;
+  box.innerHTML = `<h3>Payroll · ${monthName(payMonth)} ${fin ? '<span class="badge b-ok">Finalised</span>' : payRun.status === 'draft' ? '<span class="badge b-warn">Draft</span>' : ''}</h3>
+    <div class="stats"><div class="stat"><small>Staff</small><strong>${rows.length}</strong></div><div class="stat"><small>Total earnings</small><strong>${inr(T.earn)}</strong></div><div class="stat"><small>Deductions</small><strong>${inr(T.ded)}</strong></div><div class="stat"><small>Net pay</small><strong>${inr(T.net)}</strong></div></div>
+    <div class="scroll"><table><thead><tr><th>Employee</th><th class="num">Gross</th><th class="num">Attendance</th><th class="num">Paid days</th><th class="num">OT hrs</th><th class="num">Incentive ₹</th><th class="num">Advance ₹</th><th class="num">Fine ₹</th><th class="num">Other ded. ₹</th><th class="num">Net pay</th><th></th></tr></thead><tbody>
+    ${rows.length ? rows.map(r => { const c = payCalc(r, D), k = r.counts;
+      return `<tr><td><b>${esc(r.name)}</b><div class="small muted">${esc(r.code)} · ${esc(r.designation)}</div></td><td class="num">${inr(r.gross)}</td>
+        <td class="num small">P ${k.P} · HD ${k.HD} · L ${k.L} · WO ${k.WO} · A ${k.A}${k.marked < r.span ? `<div style="color:var(--amber)">${r.span - k.marked} day(s) not marked</div>` : ''}</td>
+        <td class="num">${inp(r, 'paidDays', 70, '0.5')}</td><td class="num">${inp(r, 'otHrs', 60, '0.5')}</td><td class="num">${inp(r, 'incentive')}</td><td class="num">${inp(r, 'advance')}</td><td class="num">${inp(r, 'fine')}</td><td class="num">${inp(r, 'otherDed')}</td>
+        <td class="num"><b id="pn_${r.empId}">${inr(c.net)}</b></td><td><button class="btn sec sm" onclick="RD.slip('${r.empId}')">Payslip</button></td></tr>`; }).join('')
+      : '<tr><td colspan="11" class="muted">No employees in this month.</td></tr>'}</tbody></table></div>
+    <div class="err" id="payErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">${fin ? `<button class="btn sec" onclick="RD.payUnlock()">Reopen month</button>` : `<button class="btn sec" onclick="RD.paySave('draft')">Save draft</button><button class="btn" onclick="RD.paySave('final')">Finalise payroll</button>`}
+      <button class="btn sec" onclick="RD.payCsv()">Download salary sheet (CSV)</button></div>
+    ${payRun.savedAt ? `<div class="small muted" style="margin-top:6px;">Saved ${fmtD(payRun.savedAt.slice(0, 10))} ${fmtT(payRun.savedAt)} by ${esc(payRun.savedBy || '')}</div>` : ''}`;
+}
+function paySet(id, k, v){ const r = payRun.rows[id]; r[k] = v === '' ? 0 : Number(v); const c = payCalc(r, payRun.D), el = $('pn_' + id); if (el) el.textContent = inr(c.net); }
+async function paySave(status){
+  if (status === 'final' && !confirm(`Finalise payroll for ${monthName(payMonth)}? The figures will be locked (you can reopen it later).`)) return;
+  const rows = {}; Object.values(payRun.rows).forEach(r => { const c = payCalc(r, payRun.D); rows[r.empId] = { ...r, ...c }; });
+  try { const now = new Date().toISOString(); await setDoc(doc(db, 'pubPayroll', payMonth), { month: payMonth, status, rows, savedAt: now, savedBy: me.name }); payRun.status = status; payRun.savedAt = now; payRun.savedBy = me.name; payPaint(); }
+  catch(e){ console.error(e); $('payErr').textContent = 'Could not save payroll.'; }
+}
+async function payUnlock(){ if (!confirm('Reopen this month for changes?')) return; try { await updateDoc(doc(db, 'pubPayroll', payMonth), { status: 'draft' }); payRun.status = 'draft'; payPaint(); } catch(e){ alert('Could not reopen.'); } }
+function payCsv(){
+  const rows = Object.values(payRun.rows);
+  csv([['Code', 'Name', 'Designation', 'Days in month', 'Paid days', 'LOP days', 'Basic', 'HRA', 'Other allowance', 'Overtime', 'Incentive', 'Gross earnings', 'Advance', 'Fine', 'Other deductions', 'Total deductions', 'Net pay', 'Paid by', 'Bank', 'Account', 'IFSC', 'UPI'],
+    ...rows.map(r => { const c = payCalc(r, payRun.D); return [r.code, r.name, r.designation, payRun.D, r.paidDays, c.lop, c.basic, c.hra, c.allow, c.ot, c.inc, c.earn, r.advance, r.fine, r.otherDed, c.ded, c.net, r.payMode, r.bankName, r.bankAc, r.ifsc, r.upi]; })], `salary-${payMonth}.csv`);
+}
+function slipHtml(r){
+  const c = payCalc(r, payRun.D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '—';
+  const row = (a, b) => `<tr><td style="padding:6px 8px;border:1px solid #ddd;">${a}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${b}</td></tr>`;
+  return paper(`<div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.06em;margin-bottom:14px;">PAYSLIP FOR ${monthName(payMonth).toUpperCase()}</div>
+    <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;"><tbody>
+      <tr><td style="padding:4px 0;width:25%;color:#666">Employee</td><td style="width:25%"><b>${esc(r.name)}</b></td><td style="width:25%;color:#666">Employee code</td><td>${esc(r.code)}</td></tr>
+      <tr><td style="padding:4px 0;color:#666">Designation</td><td>${esc(r.designation)}</td><td style="color:#666">Department</td><td>${esc(r.department || '')}</td></tr>
+      <tr><td style="padding:4px 0;color:#666">Date of joining</td><td>${fmtD(r.doj)}</td><td style="color:#666">Paid by</td><td>${esc(r.payMode || '')}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}</td></tr>
+      <tr><td style="padding:4px 0;color:#666">Days in month</td><td>${payRun.D}</td><td style="color:#666">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
+    <div style="display:flex;gap:16px;">
+      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Earnings</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">₹</th></tr></thead>
+        <tbody>${row('Basic', c.basic.toLocaleString('en-IN'))}${row('HRA', c.hra.toLocaleString('en-IN'))}${row('Other allowance', c.allow.toLocaleString('en-IN'))}${c.ot ? row(`Overtime (${r.otHrs} hrs)`, c.ot.toLocaleString('en-IN')) : ''}${c.inc ? row('Incentive / service charge', c.inc.toLocaleString('en-IN')) : ''}
+        ${row('<b>Total earnings</b>', '<b>' + c.earn.toLocaleString('en-IN') + '</b>')}</tbody></table>
+      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Deductions</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">₹</th></tr></thead>
+        <tbody>${row('Salary advance recovery', Math.round(r.advance || 0).toLocaleString('en-IN'))}${row('Fines', Math.round(r.fine || 0).toLocaleString('en-IN'))}${row('Other deductions', Math.round(r.otherDed || 0).toLocaleString('en-IN'))}
+        ${row('<b>Total deductions</b>', '<b>' + c.ded.toLocaleString('en-IN') + '</b>')}</tbody></table></div>
+    <div style="margin-top:16px;padding:12px 14px;background:#1a1f2b;color:#f4ecd8;border-radius:8px;display:flex;justify-content:space-between;align-items:center;"><span style="letter-spacing:.06em;">NET PAY</span><b style="font-size:20px;color:#e8c66e;">₹${c.net.toLocaleString('en-IN')}</b></div>
+    <div style="margin-top:6px;font-size:12.5px;">Rupees ${words(c.net)} only</div>
+    ${r.remarks ? `<div style="margin-top:8px;font-size:12.5px;">Remarks: ${esc(r.remarks)}</div>` : ''}
+    <div style="margin-top:24px;font-size:11px;color:#777;">This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.</div>`);
+}
+let slipCur = null;
+function slip(id){
+  const r = payRun.rows[id]; if (!r) return; slipCur = r;
+  openModal(`<div style="overflow:auto;max-height:70vh;background:#e9e6df;padding:10px;border-radius:8px;">${slipHtml(r)}</div>
+    <div class="small muted" style="margin-top:8px;">WhatsApp: ${esc(r.whatsapp || 'no number saved')}</div><div class="err" id="slipErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.slipShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.slipWa()">Send WhatsApp message</button><button class="btn sec" onclick="RD.slipPdf()">Download PDF</button><button class="btn sec" onclick="RD.slipPrint()">Print</button><button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
+  document.querySelector('#modalHost .box').style.maxWidth = '900px';
+}
+const slipName = r => `Payslip-${r.code}-${payMonth}.pdf`;
+const slipText = r => { const c = payCalc(r, payRun.D); return `Hi ${r.name}, your payslip for ${monthName(payMonth)} from ${hrSet.coName}:\nPaid days: ${r.paidDays}/${payRun.D}\nEarnings: ₹${c.earn.toLocaleString('en-IN')}\nDeductions: ₹${c.ded.toLocaleString('en-IN')}\nNet pay: ₹${c.net.toLocaleString('en-IN')}\nThank you for your hard work!`; };
+async function slipShare(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { const f = await toPdf(slipHtml(slipCur), slipName(slipCur)); const shared = await sharePdf(f, slipText(slipCur)); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp, or use “Send WhatsApp message”.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF. Check the connection.'; } }
+async function slipPdf(){ const e = $('slipErr'); e.textContent = 'Preparing PDF…'; try { downloadFile(await toPdf(slipHtml(slipCur), slipName(slipCur))); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
+function slipWa(){ if (!slipCur.whatsapp){ $('slipErr').textContent = 'No WhatsApp number saved for this employee.'; return; } openWa(slipCur.whatsapp, slipText(slipCur)); }
+function slipPrint(){ printHtml(slipHtml(slipCur)); }
+
+// ----- offer letter -----
+let offerCur = null;
+function offerFor(id){ closeModal(); hrView = 'offer'; tab('hrms'); offerFill(id); }
+function hrOffer(){
+  const o = offerCur || { date: today(), joinDate: addDays(today(), 7), validTill: addDays(today(), 7), probation: 3, notice: 30, hours: 9, shift: '5:00 PM – 1:00 AM', weeklyOff: 'one rotational weekly off', designation: 'Steward / Waiter', department: 'Service', gross: '', food: 'Yes', accommodation: 'No' };
+  offerCur = o;
+  const f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="o_${k}" type="${t}" value="${esc(o[k] ?? '')}" ${extra} oninput="RD.offerSet('${k}',this.value)"></div>`;
+  const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="o_${k}" onchange="RD.offerSet('${k}',this.value)">${opts.map(x => `<option ${String(o[k] ?? '') === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
+  $('hrBody').innerHTML = `<div class="card"><h3>Offer letter</h3>
+    <div class="row"><div class="field"><label>Fill from employee</label><select onchange="RD.offerFill(this.value)"><option value="">— new candidate —</option>${employees.filter(e => e.status !== 'Left').map(e => `<option value="${e.id}" ${o.empId === e.id ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)}</option>`).join('')}</select></div>${f('date', 'Letter date', 'date')}${f('ref', 'Reference no.', 'text', 'placeholder="auto"')}</div>
+    <div class="row">${f('name', 'Candidate name *')}${f('address', 'Candidate address')}${f('phone', 'Mobile / WhatsApp', 'tel')}</div>
+    <div class="row">${s('designation', 'Designation', DESIGNATIONS)}${s('department', 'Department', DEPTS)}${f('reportsTo', 'Reports to')}${f('joinDate', 'Joining date', 'date')}</div>
+    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', 'min="0"')}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}${f('validTill', 'Offer valid till', 'date')}</div>
+    <div class="row">${f('shift', 'Shift timing')}${f('hours', 'Working hours / day', 'number', 'min="1"')}${f('weeklyOff', 'Weekly off')}${s('food', 'Food on duty', ['Yes', 'No'])}${s('accommodation', 'Accommodation', ['No', 'Yes'])}</div>
+    <div class="field"><label>Extra terms (optional, one per line)</label><textarea id="o_extra" rows="2" oninput="RD.offerSet('extra',this.value)">${esc(o.extra || '')}</textarea></div>
+    <div class="err" id="oErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="RD.offerPreview()">Preview letter</button></div></div>
+    <div id="offerOut"></div>`;
+}
+function offerSet(k, v){ offerCur[k] = v; }
+function offerFill(id){
+  const e = employees.find(x => x.id === id);
+  if (e) offerCur = { ...(offerCur || {}), empId: e.id, name: e.name, address: e.address || e.permAddress || '', phone: e.whatsapp || e.phone || '', designation: e.designation, department: e.department, reportsTo: e.reportsTo || '', joinDate: e.doj, gross: e.gross, basic: e.basic, hra: e.hra, allow: e.allow, probation: e.probation ?? 3, shift: e.shift || '', weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off', food: e.food || 'Yes', accommodation: e.accommodation || 'No' };
+  else if (offerCur) offerCur.empId = '';
+  hrOffer();
+}
+function offerTerms(o){
+  const pr = Number(o.probation) || 0, nd = Number(o.notice) || 30;
+  return [
+    `<b>Probation.</b> You will be on probation for ${pr} month${pr === 1 ? '' : 's'} from your joining date. During probation either side may end employment with 7 days’ notice. On successful completion you will be confirmed in writing.`,
+    `<b>Working hours.</b> Your normal shift is ${esc(o.shift || 'as rostered')}, about ${esc(o.hours || 9)} hours a day including a meal break, with ${esc(o.weeklyOff || 'one weekly off')}. As a pub and kitchen we work late nights, weekends and public holidays; your roster may change with business needs. Overtime, where approved by the manager, is paid at the rate fixed by the management.`,
+    `<b>Age and legal compliance.</b> You confirm that you are at least 21 years old. You will follow the Telangana Excise Act and the conditions of our bar licence at all times. Alcohol must never be served to anyone under 21, to anyone who is visibly intoxicated, or outside licensed hours; check ID whenever in doubt.`,
+    `<b>Zero tolerance.</b> Consuming alcohol, drugs or any intoxicant on duty or reporting to work under their influence, theft, giving away free drinks or food without approval, and violence or abusive behaviour will lead to immediate termination without notice and may be reported to the police.`,
+    `<b>Cash, billing and stock.</b> Every sale must be billed in the POS. You are accountable for cash, cards, UPI and stock handed to you. Shortages, breakage caused by negligence or unbilled items may be recovered from your salary after an enquiry.`,
+    `<b>Grooming and conduct.</b> You will wear the uniform provided, keep it clean, follow hygiene and food safety rules, and treat guests and colleagues with courtesy. Mobile phones are not to be used on the floor during service.`,
+    `<b>Tips and service charge.</b> Tips and any service charge collected belong to the establishment and are shared among staff as per the management’s policy announced from time to time.`,
+    `<b>Leave.</b> You are entitled to the weekly off stated above and paid leave as per company policy and applicable law. Leave must be approved by your manager in advance; unauthorised absence is treated as loss of pay. Absence for 3 consecutive days without information may be treated as abandonment of service.`,
+    `<b>Safety and harassment.</b> You will follow fire, safety and emergency procedures. We have zero tolerance for sexual harassment; complaints are handled under the POSH Act through the Internal Committee. Report any incident with a guest to the manager immediately.`,
+    `<b>Confidentiality and property.</b> Recipes, prices, supplier details, guest information and business data are confidential during and after employment. Uniforms, keys and other company property must be returned when you leave.`,
+    `<b>Documents and verification.</b> This offer is subject to your submitting copies of Aadhaar, PAN, photographs, educational and experience certificates, and satisfactory background / police verification and medical fitness.`,
+    `<b>Notice and separation.</b> After confirmation either side may end employment with ${nd} days’ written notice or salary in lieu of notice. Your full and final settlement will be made within 30 days of your last working day after clearance.`,
+    `<b>Salary.</b> Salary is paid monthly for the days worked, normally by the 7th of the following month, by ${o.payMode ? esc(o.payMode) : 'bank transfer'}. Advances, fines and recoveries are adjusted against salary. Your salary details are confidential.`,
+    ...(String(o.extra || '').split('\n').map(x => x.trim()).filter(Boolean).map(esc))
+  ];
+}
+function offerHtml(o){
+  const g = Number(o.gross) || 0, basic = o.basic || Math.round(g * 0.5), hra = o.hra || Math.round(g * 0.2), allow = o.allow || (g - basic - hra);
+  const tr = (a, b, c) => `<tr><td style="padding:6px 8px;border:1px solid #ddd;">${a}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${b}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${c}</td></tr>`;
+  const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
+  return paper(`<div style="display:flex;justify-content:space-between;font-size:12.5px;"><span>Ref: ${esc(ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
+    <div style="margin:16px 0 4px;"><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}</div>
+    <div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.08em;margin:18px 0 12px;text-decoration:underline;">LETTER OF OFFER</div>
+    <p>Dear ${esc(String(o.name || '').split(' ')[0] || 'Candidate')},</p>
+    <p>We are pleased to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}${o.reportsTo ? `, reporting to <b>${esc(o.reportsTo)}</b>` : ''}. Your expected date of joining is <b>${fmtD(o.joinDate)}</b>.</p>
+    <p>Your monthly gross salary will be <b>₹${g.toLocaleString('en-IN')}</b> (Rupees ${words(g)} only), as detailed in Annexure A. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}</p>
+    <p>This offer is subject to the terms and conditions below. Please sign and return a copy of this letter by <b>${fmtD(o.validTill)}</b>, after which the offer will lapse.</p>
+    <div style="font-weight:700;margin:16px 0 6px;">Terms and conditions</div>
+    <ol style="padding-left:20px;margin:0;">${offerTerms(o).map(t => `<li style="margin-bottom:6px;">${t}</li>`).join('')}</ol>
+    <p style="margin-top:14px;">We look forward to welcoming you to the Trojan family.</p>
+    <div style="display:flex;justify-content:space-between;margin-top:36px;"><div>For <b>${esc(hrSet.coName)}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:12px;color:#555">${esc(hrSet.signTitle)}</span></div>
+      <div style="text-align:right;">Accepted by<br><br><br>______________________<br>${esc(o.name)}<br><span style="font-size:12px;color:#555">Date:</span></div></div>
+    <div style="page-break-before:always;break-before:page;height:1px;"></div>
+    <div style="font-weight:700;font-size:15px;margin:10px 0 10px;">Annexure A · Salary structure</div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Component</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">Monthly ₹</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">Yearly ₹</th></tr></thead><tbody>
+      ${tr('Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN'))}${tr('House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN'))}${tr('Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN'))}
+      ${tr('<b>Gross salary</b>', '<b>' + g.toLocaleString('en-IN') + '</b>', '<b>' + (g * 12).toLocaleString('en-IN') + '</b>')}</tbody></table>
+    <p style="font-size:12.5px;margin-top:10px;">Salary is paid for days worked (paid days ÷ days in the month). Overtime and incentives, if any, are paid in addition. Salary advances, fines and recoveries are deducted from the monthly salary.</p>`);
+}
+function offerPreview(){
+  const o = offerCur, err = $('oErr'); err.textContent = '';
+  if (!o.name || String(o.name).trim().length < 2) return err.textContent = 'Enter the candidate name.';
+  if (!(Number(o.gross) > 0)) return err.textContent = 'Enter the monthly gross salary.';
+  $('offerOut').innerHTML = `<div class="card"><div style="overflow:auto;background:#e9e6df;padding:10px;border-radius:8px;">${offerHtml(o)}</div><div class="err" id="oErr2"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.offerShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.offerPdf()">Download PDF</button><button class="btn sec" onclick="RD.offerPrint()">Print</button>${o.phone ? `<button class="btn sec" onclick="RD.offerWa()">Send WhatsApp message</button>` : ''}</div></div>`;
+  $('offerOut').scrollIntoView({ behavior: 'smooth' });
+  setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, designation: o.designation, gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
+}
+const offerName = o => `Offer-Letter-${String(o.name || 'candidate').replace(/[^A-Za-z0-9]+/g, '-')}.pdf`;
+async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await toPdf(offerHtml(offerCur), offerName(offerCur)), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await toPdf(offerHtml(offerCur), offerName(offerCur))); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
+function offerPrint(){ printHtml(offerHtml(offerCur)); }
+function offerWa(){ const o = offerCur; openWa(o.phone, `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. Your offer letter is attached / will be shared shortly. Please confirm your acceptance by ${fmtD(o.validTill)}.`); }
+
+// ----- letterhead & HR settings -----
+function hrSettings(){
+  const h = hrSet, f = (k, l, t = 'text') => `<div class="field"><label>${l}</label><input id="h_${k}" type="${t}" value="${esc(h[k] ?? '')}"></div>`;
+  $('hrBody').innerHTML = `<div class="card"><h3>Letterhead</h3><div class="small muted" style="margin-bottom:10px;">Used on offer letters, payslips and other staff letters.</div>
+    <div class="row">${f('coName', 'Business name')}${f('phone', 'Phone')}${f('email', 'Email')}${f('gstin', 'GSTIN')}</div>
+    <div class="row">${f('addr1', 'Address line 1')}${f('addr2', 'Address line 2')}${f('addr3', 'Address line 3')}</div>
+    <div class="row">${f('signName', 'Signatory name')}${f('signTitle', 'Signatory title')}</div>
+    <h3 style="margin-top:8px;">Payroll</h3>
+    <div class="row"><div class="field"><label>Weekly off is</label><select id="h_weekOffPaid"><option value="1" ${h.weekOffPaid ? 'selected' : ''}>Paid</option><option value="0" ${!h.weekOffPaid ? 'selected' : ''}>Unpaid</option></select></div>${f('otRate', 'Default overtime rate ₹ / hour', 'number')}</div>
+    <div class="err" id="hErr"></div><button class="btn" onclick="RD.hrSave()">Save</button></div>
+    <div class="card"><h3>Preview</h3><div style="overflow:auto;background:#e9e6df;padding:10px;border-radius:8px;">${paper('<p>Sample letter body.</p>')}</div></div>`;
+}
+async function hrSave(){
+  const g = k => $('h_' + k).value.trim(), data = {};
+  ['coName', 'phone', 'email', 'gstin', 'addr1', 'addr2', 'addr3', 'signName', 'signTitle'].forEach(k => data[k] = g(k));
+  data.weekOffPaid = g('weekOffPaid') === '1'; data.otRate = Number(g('otRate')) || 0;
+  try { await setDoc(doc(db, 'pubSettings', 'hr'), data); hrSet = { ...HR_DEFAULT, ...data }; hrSettings(); }
+  catch(e){ $('hErr').textContent = 'Could not save.'; }
+}
+
+// ================= DAY CLOSE (cashier & admin) =================
+const DC_FIELDS = [
+  ['h', 'Sales'], ['totalSale', 'Total sale'], ['netSale', 'Net sale'], ['tpkParty', 'TPK party sales'], ['trojanSale', 'Trojan sale'], ['tpkCash', 'TPK cash sale'], ['trojanCash', 'Trojan cash sale'],
+  ['upi', 'UPI sale'], ['card', 'Card sale'], ['zomato', 'Zomato dine out sale'], ['swiggy', 'Swiggy dine out sale'], ['magicpin', 'Magic pin'], ['due', 'Due payment'],
+  ['h', 'Total payments'], ['tips', 'Tips amount'], ['gstSale', 'GST sale'], ['serviceCharge', 'Service charge'], ['discount', 'Discount'], ['nc', 'N/C amount'],
+  ['h', 'Cash breakup'], ['openingCash', 'Opening cash'], ['cashSaleToday', 'Cash sale today'], ['cashTotal', 'Total'], ['expCounter', 'Expenses from cash counter'], ['cashInBox', 'Cash in box'],
+  ['expCompany', 'Expenses from company acc'], ['bankDeposit', 'Bank deposit'], ['closingCash', 'Closing cash']
+];
+const DC_LABELS = {   // words to look for when reading a report photo
+  totalSale: /total\s*sale/i, netSale: /net\s*sale/i, tpkParty: /tpk\s*party/i, trojanSale: /^\s*trojan\s*sale/i, tpkCash: /tpk\s*cash/i, trojanCash: /trojan\s*cash/i, upi: /\bupi\b/i, card: /card\s*sale/i,
+  zomato: /zomato/i, swiggy: /swiggy/i, magicpin: /magic\s*pin/i, due: /due\s*pay/i, tips: /tips/i, gstSale: /gst\s*sale/i, serviceCharge: /service\s*charge/i, discount: /discount/i, nc: /n\s*\/\s*c/i,
+  openingCash: /opening\s*cash/i, cashSaleToday: /cash\s*sale\s*today/i, cashTotal: /^\s*total\s*[\d,.\s]*$/i, expCounter: /expenses?\s*from\s*cash/i, cashInBox: /cash\s*in\s*box/i, expCompany: /expenses?\s*from\s*company/i, bankDeposit: /bank\s*deposit/i, closingCash: /closing\s*cash/i
+};
+let dcDay = null, dc = null, dcMonth = [];
+async function rDayc(){
+  dcDay = dcDay || today();
+  const canEdit = isAdmin() || dcDay === today();
+  $('v-dayc').innerHTML = `<div class="toolbar"><div class="field"><label>Date</label><input type="date" value="${dcDay}" max="${today()}" onchange="RD.dcSetDay(this.value)"></div>
+    <div class="small muted" style="align-self:end;margin-bottom:14px;">${canEdit ? 'Fill in the day’s figures, or upload the report / Petpooja bill to read them.' : '🔒 Earlier day: view only.'}</div></div>
+    <div id="dcBox" class="card">Loading…</div><div id="dcMonthBox"></div>`;
+  try {
+    const ym = dcDay.slice(0, 7), s = await getDocs(query(collection(db, 'pubDayClose'), where('date', '>=', ym + '-01'), where('date', '<=', ym + '-31')));
+    dcMonth = s.docs.map(d => d.data()).sort((a, b) => a.date.localeCompare(b.date));
+    const mine = dcMonth.find(x => x.date === dcDay);
+    if (mine) dc = { ...mine };
+    else {
+      let prev = null; try { const ps = await getDocs(query(collection(db, 'pubDayClose'), where('date', '>=', addDays(dcDay, -10)), where('date', '<', dcDay))); prev = ps.docs.map(d => d.data()).sort((a, b) => b.date.localeCompare(a.date))[0]; } catch(e){}
+      dc = { date: dcDay, mode: 'normal', openingCash: prev ? (prev.closingCash || prev.cashInBox || '') : '' };
+    }
+  } catch(e){ console.error(e); $('dcBox').innerHTML = '<div class="err">Could not load the day report.</div>'; return; }
+  dcDraw();
+}
+function dcSetDay(v){ dcDay = v || today(); rDayc(); }
+function dcCalc(){
+  const n = k => Number(dc[k]) || 0, auto = {};
+  auto.netSale = n('tpkParty') + n('trojanSale');
+  auto.cashSaleToday = n('tpkCash') + n('trojanCash');
+  const cst = dc.cashSaleToday !== '' && dc.cashSaleToday != null ? n('cashSaleToday') : auto.cashSaleToday;
+  auto.cashTotal = n('openingCash') + cst;
+  const tot = dc.cashTotal !== '' && dc.cashTotal != null ? n('cashTotal') : auto.cashTotal;
+  auto.cashInBox = tot - n('expCounter');
+  const box = dc.cashInBox !== '' && dc.cashInBox != null ? n('cashInBox') : auto.cashInBox;
+  auto.closingCash = box - n('bankDeposit');
+  const others = dcMonth.filter(x => x.date !== dcDay && x.date < dcDay);
+  const gross = others.reduce((s, x) => s + (Number(x.totalSale) || 0), 0) + n('totalSale'), net = others.reduce((s, x) => s + (Number(x.netSale) || 0), 0) + (dc.netSale !== '' && dc.netSale != null ? n('netSale') : auto.netSale);
+  const days = others.length + 1;
+  const pay = cst + n('upi') + n('card') + n('zomato') + n('swiggy') + n('magicpin') + n('due');
+  return { auto, mtdGross: gross, mtdNet: net, avg: Math.round(net / days), pay };
+}
+const val = (k, A) => dc[k] !== '' && dc[k] != null ? Number(dc[k]) : (A.auto[k] != null ? A.auto[k] : 0);
+function dcDraw(){
+  const box = $('dcBox'); if (!box) return;
+  const canEdit = isAdmin() || dcDay === today(), A = dcCalc(), dis = canEdit ? '' : 'disabled';
+  box.innerHTML = `<h3>Daily sale report · ${fmtD(dcDay)}</h3>
+    <div class="row" style="align-items:end;"><div class="field"><label>Report type</label><select id="dcMode" ${dis} onchange="RD.dcF('mode',this.value)"><option value="normal" ${dc.mode !== 'petpooja' ? 'selected' : ''}>Normal (daily sale report)</option><option value="petpooja" ${dc.mode === 'petpooja' ? 'selected' : ''}>Petpooja bill</option></select></div>
+      <div class="field"><label>${dc.mode === 'petpooja' ? 'Petpooja bill (photo or PDF)' : 'Report photo / PDF (optional)'}</label><input type="file" id="dcFile" accept="image/*,application/pdf" ${dis}></div>
+      <div class="field"><button class="btn sec block" ${dis} onclick="RD.dcRead()">Upload &amp; read</button></div></div>
+    <div class="small" id="dcMsg">${dc.mode === 'petpooja' ? '<span class="muted">Petpooja reading reads the common totals (sale, cash, card, UPI, discount, tax). It will be tuned to your Petpooja bill once a sample is shared.</span>' : ''}</div>
+    <div class="scroll" style="margin-top:10px;"><table style="max-width:620px;"><tbody>
+    ${DC_FIELDS.map(([k, l]) => k === 'h' ? `<tr><td colspan="2" style="background:#2b2414;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">${l.toUpperCase()}</td></tr>`
+      : `<tr><td>${l}${A.auto[k] != null ? ' <span class="small muted">(auto)</span>' : ''}</td><td class="num"><input type="number" step="any" style="text-align:right;max-width:180px" ${dis} value="${dc[k] ?? ''}" placeholder="${A.auto[k] != null ? A.auto[k] : ''}" oninput="RD.dcF('${k}',this.value)"></td></tr>`).join('')}
+      <tr><td colspan="2" style="background:#2b2414;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">MONTH TO DATE</td></tr>
+      <tr><td>Trojan MTD gross sale</td><td class="num" id="dcMg">${inr(A.mtdGross)}</td></tr><tr><td>Trojan MTD net sale</td><td class="num" id="dcMn">${inr(A.mtdNet)}</td></tr><tr><td>Average per day</td><td class="num" id="dcAv" style="color:#ff8a93">${inr(A.avg)}</td></tr>
+    </tbody></table></div>
+    <div class="small" id="dcCheck" style="margin:8px 0;"></div>
+    <div class="err" id="dcErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">${canEdit ? `<button class="btn" id="dcSave" onclick="RD.dcSave()">Save day report</button>` : ''}<button class="btn sec" onclick="RD.dcWa()">Share on WhatsApp</button><button class="btn sec" onclick="RD.dcPrint()">Print</button></div>
+    ${dc.savedAt ? `<div class="small muted" style="margin-top:6px;">Saved ${fmtT(dc.savedAt)} by ${esc(dc.savedBy || '')}</div>` : ''}`;
+  dcCheck(); dcMonthDraw();
+}
+function dcCheck(){
+  const A = dcCalc(), el = $('dcCheck'); if (!el) return;
+  ['dcMg', 'dcMn', 'dcAv'].forEach((id, i) => { const e = $(id); if (e) e.textContent = inr([A.mtdGross, A.mtdNet, A.avg][i]); });
+  const ts = Number(dc.totalSale) || 0;
+  el.innerHTML = ts ? (Math.abs(A.pay - ts) < 1 ? `<span class="ok">✓ Payments (cash + UPI + card + online + due = ${inr(A.pay)}) match the total sale.</span>` : `<span style="color:var(--amber)">Payments add up to ${inr(A.pay)}, total sale is ${inr(ts)} (difference ${inr(Math.abs(A.pay - ts))}).</span>`) : '';
+}
+function dcF(k, v){ dc[k] = k === 'mode' ? v : (v === '' ? '' : Number(v)); if (k === 'mode') dcDraw(); else dcCheck(); }
+function dcParse(text){
+  const out = {}, lines = String(text).split('\n');
+  const num = l => { const m = l.replace(/[oO](?=\d)/g, '0').match(/(-?[\d,]+(?:\.\d{1,2})?)\s*$/) || l.match(/(-?[\d,]+\.\d{2})/); return m ? Number(m[1].replace(/,/g, '')) : null; };
+  const order = ['cashSaleToday', 'tpkParty', 'tpkCash', 'trojanCash', 'netSale', 'totalSale', 'trojanSale', 'expCounter', 'expCompany', 'openingCash', 'closingCash', 'cashInBox', 'bankDeposit', 'serviceCharge', 'gstSale', 'discount', 'magicpin', 'zomato', 'swiggy', 'upi', 'card', 'tips', 'due', 'nc', 'cashTotal'];
+  lines.forEach(l => { if (/mtd|average/i.test(l)) return; for (const k of order){ if (DC_LABELS[k].test(l)){ const v = num(l); if (v != null && out[k] == null) out[k] = v; break; } } });
+  return out;
+}
+function ppParse(text){            // Petpooja: common summary labels (tuned when a sample bill is shared)
+  const out = {}, L = String(text).split('\n'), num = l => { const m = l.match(/(-?[\d,]+\.\d{2}|-?[\d,]{2,})\s*$/); return m ? Number(m[1].replace(/,/g, '')) : null; };
+  const pick = (k, re) => { const l = L.find(x => re.test(x)); const v = l && num(l); if (v != null) out[k] = v; };
+  pick('totalSale', /(grand\s*total|total\s*sale|gross\s*sale|my\s*amount)/i); pick('netSale', /net\s*(sale|amount)/i); pick('discount', /discount/i); pick('serviceCharge', /service\s*charge/i);
+  pick('gstSale', /(total\s*tax|gst|cgst)/i); pick('upi', /(upi|gpay|phonepe|paytm)/i); pick('card', /card/i); pick('tpkCash', /^\s*cash/i); pick('zomato', /zomato/i); pick('swiggy', /swiggy/i); pick('due', /due|credit/i); pick('tips', /tip/i);
+  return out;
+}
+async function dcRead(){
+  const f = ($('dcFile') || {}).files && $('dcFile').files[0], msg = $('dcMsg');
+  const say = t => { msg.className = 'small muted'; msg.textContent = t; };
+  if (!f){ msg.className = 'err'; msg.textContent = 'Choose the photo or PDF first.'; return; }
+  try {
+    const texts = await icdcText(f, say, 'report'), P = dc.mode === 'petpooja' ? ppParse : dcParse, got = {};
+    texts.forEach(t => { const g = P(t); Object.keys(g).forEach(k => { if (got[k] == null) got[k] = g[k]; }); });
+    const n = Object.keys(got).length;
+    Object.assign(dc, got); dc.sourceFile = f.name;
+    dcDraw(); const m = $('dcMsg'); m.className = n ? 'small ok' : 'err';
+    m.textContent = n ? `✓ Read ${n} figure${n === 1 ? '' : 's'} from ${f.name}. Check them against the paper, then save.` : 'No figures could be read. Type them in, or try a clearer photo.';
+  } catch(e){ console.error(e); msg.className = 'err'; msg.textContent = 'Could not read this file.'; }
+}
+async function dcSave(){
+  const A = dcCalc(), err = $('dcErr'), btn = $('dcSave'); err.textContent = '';
+  if (!(Number(dc.totalSale) > 0)) return err.textContent = 'Enter the total sale.';
+  const data = { date: dcDay, mode: dc.mode || 'normal' };
+  DC_FIELDS.forEach(([k]) => { if (k !== 'h') data[k] = val(k, A); });
+  Object.assign(data, { mtdGross: A.mtdGross, mtdNet: A.mtdNet, avgPerDay: A.avg, sourceFile: dc.sourceFile || '', savedBy: me.name, savedAt: new Date().toISOString() });
+  btn.disabled = true;
+  try { await setDoc(doc(db, 'pubDayClose', dcDay), data); dc = { ...data }; const i = dcMonth.findIndex(x => x.date === dcDay); if (i >= 0) dcMonth[i] = data; else dcMonth.push(data); dcMonth.sort((a, b) => a.date.localeCompare(b.date)); dcDraw(); }
+  catch(e){ console.error(e); err.textContent = isAdmin() ? 'Could not save.' : 'Could not save. Only today’s report can be saved.'; btn.disabled = false; }
+}
+function dcText(){
+  const A = dcCalc(), f = v => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let t = `*${hrSet.coName} Daily Sale Report*\nDate: ${fmtD(dcDay)}\n`;
+  DC_FIELDS.forEach(([k, l]) => { t += k === 'h' ? `\n*${l.toUpperCase()}*\n` : `${l}: ${f(val(k, A))}\n`; });
+  t += `\nTrojan MTD gross sale: ${f(A.mtdGross)}\nTrojan MTD net sale: ${f(A.mtdNet)}\nAverage per day: ${f(A.avg)}\n\nTHANK YOU, GOOD NIGHT`;
+  return t;
+}
+function dcWa(){ window.open('https://wa.me/?text=' + encodeURIComponent(dcText()), '_blank'); }
+function dcPrint(){
+  const A = dcCalc(), f = v => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const td = 'padding:5px 10px;border:1px solid #333;';
+  printHtml(`<div style="width:420px;margin:0 auto;font-family:Arial,sans-serif;font-size:13px;color:#000;"><table style="width:100%;border-collapse:collapse;">
+    <tr><td colspan="2" style="${td}background:#f4b183;text-align:center;font-weight:700;">${esc(hrSet.coName)} Daily Sale Report</td></tr>
+    <tr><td style="${td}background:#ffff00;font-weight:700;text-align:center;">DATE</td><td style="${td}background:#ffff00;font-weight:700;text-align:center;">${fmtD(dcDay)}</td></tr>
+    ${DC_FIELDS.map(([k, l]) => k === 'h' ? `<tr><td colspan="2" style="${td}background:#ffff00;text-align:center;font-weight:700;">${l.toUpperCase()}</td></tr>` : `<tr><td style="${td}background:#b4c6e7;font-weight:700;">${l.toUpperCase()}</td><td style="${td}background:#b4c6e7;text-align:right;">${f(val(k, A))}</td></tr>`).join('')}
+    <tr><td style="${td}background:#b4c6e7;font-weight:700;">TROJAN MTD GROSS SALE</td><td style="${td}background:#b4c6e7;text-align:right;">${f(A.mtdGross)}</td></tr>
+    <tr><td style="${td}background:#b4c6e7;font-weight:700;">TROJAN MTD NET SALE</td><td style="${td}background:#b4c6e7;text-align:right;">${f(A.mtdNet)}</td></tr>
+    <tr><td style="${td}background:#b4c6e7;font-weight:700;">AVERAGE PER DAY</td><td style="${td}background:#b4c6e7;text-align:right;color:#c00;">${f(A.avg)}</td></tr>
+    <tr><td colspan="2" style="${td}background:#ffc000;text-align:center;font-weight:700;">THANK YOU GOOD NIGHT</td></tr></table></div>`);
+}
+function dcMonthDraw(){
+  const el = $('dcMonthBox'); if (!el) return;
+  const rows = dcMonth, T = k => rows.reduce((s, x) => s + (Number(x[k]) || 0), 0);
+  el.innerHTML = `<div class="card"><div class="toolbar"><h3 style="margin:0;">${monthName(dcDay.slice(0, 7))}</h3><button class="btn sec" style="margin-left:auto;" onclick="RD.dcCsv()">Download CSV</button></div>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Total sale</th><th class="num">Net sale</th><th class="num">Cash</th><th class="num">UPI</th><th class="num">Card</th><th class="num">Discount</th><th class="num">Closing cash</th><th>By</th></tr></thead><tbody>
+    ${rows.length ? rows.map(x => `<tr style="cursor:pointer" onclick="RD.dcSetDay('${x.date}')"><td>${fmtD(x.date)}</td><td>${x.mode === 'petpooja' ? 'Petpooja' : 'Normal'}</td><td class="num">${inr(x.totalSale || 0)}</td><td class="num">${inr(x.netSale || 0)}</td><td class="num">${inr(x.cashSaleToday || 0)}</td><td class="num">${inr(x.upi || 0)}</td><td class="num">${inr(x.card || 0)}</td><td class="num">${inr(x.discount || 0)}</td><td class="num">${inr(x.closingCash || 0)}</td><td>${esc(x.savedBy || '')}</td></tr>`).join('')
+      + `<tr style="font-weight:700;"><td colspan="2">Month total (${rows.length} days)</td><td class="num">${inr(T('totalSale'))}</td><td class="num">${inr(T('netSale'))}</td><td class="num">${inr(T('cashSaleToday'))}</td><td class="num">${inr(T('upi'))}</td><td class="num">${inr(T('card'))}</td><td class="num">${inr(T('discount'))}</td><td></td><td></td></tr>`
+      : '<tr><td colspan="10" class="muted">No day reports saved this month yet.</td></tr>'}</tbody></table></div></div>`;
+}
+function dcCsv(){ const keys = DC_FIELDS.filter(([k]) => k !== 'h'); csv([['Date', 'Type', ...keys.map(x => x[1]), 'MTD gross', 'MTD net', 'Average per day', 'Saved by'], ...dcMonth.map(x => [x.date, x.mode, ...keys.map(([k]) => x[k] ?? ''), x.mtdGross, x.mtdNet, x.avgPerDay, x.savedBy || ''])], `day-close-${dcDay.slice(0, 7)}.csv`); }
 
 // ================= EXPENSES =================
 let expFrom = null, expTo = null, expList = [];
@@ -1096,10 +1795,10 @@ function rUsers(){
   $('v-users').innerHTML = `<div class="card"><h3>Add staff login</h3><div class="row">
     <div class="field"><label>Name *</label><input id="uName" maxlength="40"></div><div class="field"><label>Username or email *</label><input id="uEmail" type="text" autocapitalize="none" placeholder="e.g. bar1 or name@mail.com"></div>
     <div class="field"><label>Password * (min 8)</label><input id="uPass" type="text" autocomplete="new-password"></div>
-    <div class="field"><label>Role *</label><select id="uRole"><option value="billing">Billing (bills, view stock)</option><option value="accountant">Accountant (stock in, expenses, reports)</option><option value="admin">Admin (everything)</option></select></div></div>
+    <div class="field"><label>Role *</label><select id="uRole"><option value="cashier">Cashier (billing, bills, day close)</option><option value="supervisor">Supervisor (stock in, inventory)</option><option value="manager">Manager (staff attendance)</option><option value="admin">Admin (everything)</option></select></div></div>
     <div class="err" id="uErr" role="alert">${userMsg}</div><button class="btn" id="uBtn" onclick="RD.addUser()">Create login</button></div>
     <div class="card scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
-    ${users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select onchange="RD.userRole('${u.uid}',this.value)" ${u.uid === me.uid ? 'disabled' : ''}>${['admin', 'accountant', 'billing'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+    ${users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select onchange="RD.userRole('${u.uid}',this.value)" ${u.uid === me.uid ? 'disabled' : ''}>${ROLES.map(r => `<option value="${r}" ${normRole(u.role) === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select></td>
       <td>${u.active ? '<span class="badge b-ok">Active</span>' : '<span class="badge b-bad">Off</span>'}</td><td>${u.uid === me.uid ? '' : `<button class="btn sec sm" onclick="RD.userActive('${u.uid}',${!u.active})">${u.active ? 'Switch off' : 'Switch on'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
 }
 async function addUser(){
@@ -1146,7 +1845,9 @@ async function publishMenu(){
 
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
   invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expRange, saveExp, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
-Object.assign(window.RD, { icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
+Object.assign(window.RD, { hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
+  offerFor, offerSet, offerFill, offerPreview, offerShare, offerPdf, offerPrint, offerWa, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
+Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
 </script>
 <div id="tpInstallHelp" class="hidden" style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;padding:16px" onclick="if(event.target===this)this.classList.add('hidden')">
   <div style="width:100%;max-width:420px;background:var(--card);border:1px solid var(--amber);border-radius:16px;padding:20px;margin-bottom:10px">
