@@ -28,6 +28,7 @@ input,select,textarea{width:100%;background:#0b1018;border:1px solid var(--line)
 input:focus,select:focus,textarea:focus{border-color:var(--amber)}
 label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px;letter-spacing:.04em;text-transform:uppercase}
 .field{margin-bottom:12px}
+.field.need input,.field.need select{border-color:#e5484d;box-shadow:0 0 0 2px rgba(229,72,77,.22)}.field.need label{color:#ff8a80}.field.need label::after{content:' · needed';text-transform:none;letter-spacing:0}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .btn{background:linear-gradient(180deg,#e8c66e,#b88a2f);color:#111;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;letter-spacing:.03em}
 .btn:hover{filter:brightness(1.08)}.btn:disabled{opacity:.5;cursor:not-allowed}
@@ -1513,7 +1514,7 @@ async function offerPdfFile(o){
   const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
   d.text(L.L, L.y + 9, `Ref: ${ref}`, { size: 9.5, color: GREY }); d.text(L.R, L.y + 9, `Date: ${fmtD(o.date)}`, { size: 9.5, color: GREY, align: 'right' }); L.space(24);
   L.para([{ t: 'To,' }], { gap: 0 }); L.para([{ t: o.name, b: true }], { gap: 0 });
-  if (o.address) L.para(o.address, { gap: 0 }); if (o.phone) L.para('Mobile: ' + o.phone, { gap: 0 });
+  if (o.address) L.para(o.address, { gap: 0 }); if (o.phone) L.para('Mobile: ' + o.phone, { gap: 0 }); if (o.email) L.para('Email: ' + o.email, { gap: 0 });
   L.space(14); L.heading('OFFER LETTER', { center: true, size: 14, cs: 3, gap: 14 });
   L.para(`Dear ${first},`);
   L.para(runsOf(`It gives us great pleasure to offer you the position of <b>${o.designation}</b> in the <b>${o.department}</b> department at <b>${co}</b>, ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.`));
@@ -1854,6 +1855,189 @@ async function slipPdf(){ const e = $('slipErr'); e.textContent = 'Preparing PDF
 function slipWa(){ if (!slipCur.whatsapp){ $('slipErr').textContent = 'No WhatsApp number saved for this employee.'; return; } openWa(slipCur.whatsapp, slipText(slipCur)); }
 function slipPrint(){ printHtml(slipHtml(slipCur)); }
 
+// ----- resume → offer letter: read the candidate's resume, fill the form, ask only for what is missing -----
+const OFFER_REQ = [['name', 'Candidate name'], ['phone', 'Mobile / WhatsApp'], ['address', 'Candidate address'], ['designation', 'Designation'], ['department', 'Department'], ['joinDate', 'Joining date'], ['gross', 'Monthly gross salary']];
+const ROLE_MAP = [
+  [/\bbar\s*manager/i, 'Bar Manager'], [/\bfloor\s*manager/i, 'Floor Manager'], [/\bgeneral\s*manager|\bG\.?M\b/i, 'General Manager'], [/\bbar\s*back/i, 'Bar Back'],
+  [/bar\s*tender|barten|mixolog|barman|barista/i, 'Bartender'], [/\bhead\s*chef|executive\s*chef|sous\s*chef/i, 'Head Chef'], [/chef\s*de\s*partie|\bC\.?D\.?P\b/i, 'Chef de Partie'],
+  [/\bcommis/i, 'Commis'], [/\bchef\b|\bcook\b|tandoor|chinese\s*cook|south\s*indian\s*cook/i, 'Chef de Partie'], [/kitchen\s*helper|kitchen\s*assistant|helper/i, 'Kitchen Helper'],
+  [/dish\s*wash|utility\s*worker|pot\s*wash/i, 'Dishwasher'], [/\bcaptain\b/i, 'Captain'], [/supervisor/i, 'Supervisor'], [/steward|waiter|waitress|server\b|f\s*&\s*b\s*service|food\s*and\s*beverage\s*service/i, 'Steward / Waiter'],
+  [/cashier|billing/i, 'Cashier'], [/hostess|\bhost\b|reception/i, 'Host / Hostess'], [/bouncer|security|guard/i, 'Security / Bouncer'], [/house\s*keeping|housekeep|cleaner|janitor/i, 'Housekeeping'],
+  [/\bD\.?J\b|disc\s*jockey/i, 'DJ'], [/accountant|accounts|tally/i, 'Accountant'], [/store\s*keeper|storekeeper|stores?\s*incharge|inventory/i, 'Store Keeper'], [/manager/i, 'Floor Manager']
+];
+const DESIG_DEPT = { 'General Manager': 'Management', 'Floor Manager': 'Service', 'Bar Manager': 'Bar', Supervisor: 'Service', Captain: 'Service', 'Steward / Waiter': 'Service', Bartender: 'Bar', 'Bar Back': 'Bar', 'Head Chef': 'Kitchen', 'Chef de Partie': 'Kitchen', Commis: 'Kitchen', 'Kitchen Helper': 'Kitchen', Dishwasher: 'Kitchen', Cashier: 'Accounts', 'Host / Hostess': 'Service', 'Security / Bouncer': 'Security', Housekeeping: 'Housekeeping', DJ: 'Entertainment', Accountant: 'Accounts', 'Store Keeper': 'Stores' };
+let resInfo = null;                      // what the last resume gave us: { file, found: {...}, at }
+
+async function resumeText(file, say){
+  const nm = String(file.name || '').toLowerCase(), type = file.type || '';
+  if (type === 'application/pdf' || nm.endsWith('.pdf')){
+    say('Opening the PDF…');
+    await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+    const pdfjs = window.pdfjsLib; pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    let out = '';
+    for (let p = 1; p <= Math.min(pdf.numPages, 4); p++){
+      const tc = await (await pdf.getPage(p)).getTextContent(), rows = [];
+      tc.items.forEach(it => { if (!it.str.trim()) return; const y = it.transform[5], x = it.transform[4]; let r = rows.find(r => Math.abs(r.y - y) < 3); if (!r){ r = { y, parts: [] }; rows.push(r); } r.parts.push({ x, s: it.str }); });
+      rows.sort((a, b) => b.y - a.y).forEach(r => { out += r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join(' ').replace(/\s{2,}/g, '  ') + '\n'; });
+    }
+    if (out.replace(/\s/g, '').length > 80) return out;
+    say('This PDF is a scanned picture. Reading it as an image…');
+    const cs = [];
+    for (let p = 1; p <= Math.min(pdf.numPages, 2); p++){ const page = await pdf.getPage(p), vp = page.getViewport({ scale: 2.2 }), c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; cs.push(c); }
+    return resumeOcr(cs, say);
+  }
+  if (nm.endsWith('.docx') || type.includes('officedocument.wordprocessingml')){
+    say('Opening the Word file…');
+    await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
+    const zip = await JSZip.loadAsync(await file.arrayBuffer()), x = zip.file('word/document.xml');
+    if (!x) throw new Error('docx');
+    const xml = await x.async('string');
+    return xml.replace(/<w:tab\/>/g, '  ').replace(/<w:br[^>]*\/>/g, '\n').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  }
+  if (nm.endsWith('.doc')) throw new Error('doc');
+  if (type.startsWith('text/') || nm.endsWith('.txt')) return file.text();
+  say('Preparing the photo…');
+  const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('img')); i.src = URL.createObjectURL(file); });
+  const sc = Math.min(2.5, 2400 / Math.max(img.width, img.height)), w = Math.round(img.width * sc), h = Math.round(img.height * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
+  // even out shadows on phone photos: divide by a blurred copy
+  const bg = document.createElement('canvas'); bg.width = w; bg.height = h; const bgg = bg.getContext('2d', { willReadFrequently: true }); bgg.filter = 'blur(25px)'; bgg.drawImage(c, 0, 0);
+  if (bgg.filter === 'blur(25px)'){
+    const d = g.getImageData(0, 0, w, h), b = bgg.getImageData(0, 0, w, h).data, p = d.data;
+    for (let i = 0; i < p.length; i += 4){ const gr = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2], bb = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2]; p[i] = p[i + 1] = p[i + 2] = Math.max(0, Math.min(255, gr / (bb + 1) * 240)); }
+    g.putImageData(d, 0, 0);
+  }
+  return resumeOcr([c], say);
+}
+async function resumeOcr(canvases, say){
+  say('Loading the text reader (first time takes a little longer)…');
+  await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+  let pass = 0;
+  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') say(`Reading the resume${canvases.length > 1 ? ` (page ${pass} of ${canvases.length})` : ''}… ${Math.round(m.progress * 100)}%`); } });
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '3', preserve_interword_spaces: '1' });
+    const out = []; for (const c of canvases){ pass++; out.push((await worker.recognize(c)).data.text); }
+    return out.join('\n');
+  } finally { worker.terminate(); }
+}
+
+const RES_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+function resDate(s){
+  s = String(s || '').toLowerCase(); let d, m, y, r;
+  if ((r = s.match(/\b(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4}|\d{2})\b/))){ d = +r[1]; m = +r[2]; y = +r[3]; }
+  else if ((r = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?[\s\-.,]*([a-z]{3,9})[\s\-.,]*(\d{4})\b/)) && RES_MON[r[2].slice(0, 3)]){ d = +r[1]; m = RES_MON[r[2].slice(0, 3)]; y = +r[3]; }
+  else if ((r = s.match(/\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/)) && RES_MON[r[1].slice(0, 3)]){ d = +r[2]; m = RES_MON[r[1].slice(0, 3)]; y = +r[3]; }
+  else if ((r = s.match(/\b(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\b/))){ y = +r[1]; m = +r[2]; d = +r[3]; }
+  else return '';
+  if (y < 100) y += y > 30 ? 1900 : 2000;
+  if (m > 12 && d <= 12) [d, m] = [m, d];
+  if (!(d >= 1 && d <= 31 && m >= 1 && m <= 12 && y > 1940 && y < 2015)) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+const resTitle = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\s+/g, ' ').trim();
+function parseResume(text){
+  const raw = String(text || '').replace(/\r/g, '').replace(/[|•●▪►]/g, ' ').replace(/ /g, ' ');
+  const lines = raw.split('\n').map(l => l.replace(/\s{2,}/g, '  ').trim()).filter(Boolean);
+  const flat = lines.join('\n'), f = {};
+  const LABEL = /^(name|full\s*name|candidate\s*name|father'?s?\s*name|mother'?s?\s*name|s\/o|d\/o|date\s*of\s*birth|d\.?\s*o\.?\s*b|dob|age|gender|sex|nationality|religion|marital\s*status|languages?(\s*known)?|mobile|phone|contact|cell|e-?mail|address|permanent\s*address|present\s*address|current\s*address|communication\s*address|career\s*objective|objective|summary|profile|personal\s*(details|profile|information)|educational?\s*(qualifications?|details)|academic|qualifications?|education|work\s*experience|experience|professional\s*experience|employment|skills|key\s*skills|technical\s*skills|strengths|hobbies|declaration|passport|place|date|expected\s*(salary|ctc)|current\s*(salary|ctc)|position|post|applied\s*for|applying\s*for|notice\s*period)\b/i;
+  const grab = re => { for (const l of lines){ const m = l.match(re); if (m && m[1] && m[1].trim()) return m[1].trim(); } return ''; };
+  // contact
+  const em = flat.match(/[A-Za-z0-9._%+-]+\s?@\s?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/); if (em) f.email = em[0].replace(/\s/g, '').toLowerCase();
+  const phones = [...flat.replace(/[oO](?=\d)|(?<=\d)[oO]/g, '0').matchAll(/(?:\+?\s?91[\s\-]*|\b0)?(?<!\d)([6-9](?:[\s\-]?\d){9})(?!\d)/g)].map(m => m[1].replace(/\D/g, '')).filter(p => p.length === 10);
+  if (phones.length) f.phone = phones[0];
+  // name: a labelled line, else the first line near the top that looks like a person's name
+  let name = grab(/^(?:full\s*)?(?:candidate'?s?\s*)?name\s*[:\-–]\s*(.+)$/i);
+  if (!name){
+    const bad = /resume|curriculum|vitae|\bcv\b|bio\s*-?data|profile|objective|address|e-?mail|phone|mobile|contact|@|\d|declaration|summary|personal|details|experience|education|skills|career|hyderabad|india|street|road|nagar|colony/i;
+    for (const l of lines.slice(0, 10)){ const t = l.replace(/^(mr|mrs|ms|miss)\.?\s+/i, '').replace(/[^A-Za-z.\s]/g, '').trim(); const w = t.split(/\s+/).filter(Boolean); if (!bad.test(l) && w.length >= 1 && w.length <= 4 && t.length >= 3 && t.length <= 40 && w.every(x => x.replace(/\./g, '').length >= 1)){ name = t; break; } }
+  }
+  if (name) f.name = resTitle(name.replace(/[^A-Za-z.\s]/g, ' ').replace(/\s*\.\s*/g, '. ').replace(/\.\s*$/, ''));
+  const fa = grab(/^(?:father'?s?\s*name|s\/o|d\/o|son\s*of|daughter\s*of)\s*[:\-–.]?\s*(.+)$/i); if (fa) f.father = resTitle(fa.replace(/^(mr|shri|sri)\.?\s+/i, '').replace(/[^A-Za-z.\s]/g, ' '));
+  const dob = grab(/(?:date\s*of\s*birth|d\.?\s*o\.?\s*b\.?|\bborn\b)\s*[:\-–]?\s*(.+)$/i); if (dob){ const d = resDate(dob); if (d) f.dob = d; }
+  const gen = flat.match(/\b(?:gender|sex)\s*[:\-–]?\s*(male|female|other)/i); if (gen) f.gender = resTitle(gen[1]);
+  const lang = grab(/^languages?\s*(?:known)?\s*[:\-–]?\s*(.+)$/i); if (lang && lang.length < 90) f.languages = lang.replace(/\s*[,/&]\s*/g, ', ');
+  const mar = flat.match(/marital\s*status\s*[:\-–]?\s*(single|married|unmarried)/i); if (mar) f.marital = resTitle(mar[1]);
+  // address: the labelled block (up to 3 lines), else the line with a 6-digit PIN code
+  let addr = '';
+  for (let i = 0; i < lines.length && !addr; i++){
+    const m = lines[i].match(/^(?:permanent\s*|present\s*|current\s*|residential\s*|communication\s*|postal\s*)?address(?:\s*for\s*communication)?\s*[:\-–]?\s*(.*)$/i);
+    if (!m) continue;
+    const parts = m[1] ? [m[1]] : [];
+    for (let j = i + 1; j < lines.length && parts.length < 4; j++){ if (LABEL.test(lines[j]) || /^[A-Z][A-Z\s]{4,}$/.test(lines[j]) && !/\d/.test(lines[j]) && parts.length) break; parts.push(lines[j]); if (/\b[1-9]\d{2}\s?\d{3}\b/.test(lines[j]) && !/\d{8}/.test(lines[j].replace(/\D/g, ''))) break; }
+    addr = parts.join(', ');
+  }
+  if (!addr){ const i = lines.findIndex(l => /\b[1-9]\d{2}\s?\d{3}\b/.test(l) && !/[6-9]\d{9}/.test(l.replace(/[\s-]/g, '')) && !/@/.test(l)); if (i >= 0) addr = (i > 0 && lines[i - 1].length < 60 && /\d|road|nagar|colony|street|village|dist|mandal|h\.?\s*no|flat|plot/i.test(lines[i - 1]) && !LABEL.test(lines[i - 1]) ? lines[i - 1] + ', ' : '') + lines[i]; }
+  if (addr) f.address = addr.replace(/(?:mobile|phone|cell|e-?mail)\s*[:\-].*$/i, '').replace(/\s*,\s*,+/g, ',').replace(/[,.\s]+$/, '').replace(/\s{2,}/g, ' ').trim();
+  // work
+  const ex = flat.match(/(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\b[^\n]{0,30}?(?:of\s*)?(?:experience|exp\b|work)/i) || flat.match(/(?:experience|exp\.?)\s*[:\-–]?\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)/i);
+  if (ex) f.experience = `${ex[1]} year${ex[1] === '1' ? '' : 's'}`; else if (/\bfresher\b/i.test(flat)) f.experience = 'Fresher';
+  const wl = lines.find(l => /(hotel|restaurant|pub\b|\bbar\b|brewery|brew|lounge|caf[eé]|club|resort|kitchen|dhaba|bistro|taproom|grill|pvt\.?\s*ltd|private\s*limited|\bltd\b|\binn\b|marriott|taj|novotel|hyatt|itc|radisson|barbeque|hospitality)/i.test(l) && !/hotel\s*management|institute|college|school|university|course|diploma|objective|seeking|looking|to\s+work|reputed|grow|opportunit/i.test(l) && l.length < 90);
+  if (wl){ let j = wl.replace(/^(?:work\s*|professional\s*)?experience\s*[:\-–]\s*/i, ''); const at = j.match(/(?:\bat|\bin|\bwith)\s+([A-Z0-9].+)$/); if (at && /\d+\s*(?:yrs?|years?)|\bas\b/i.test(j)) j = at[1]; f.lastJob = j.replace(/^[\-–:,.\s]+/, '').replace(/\s{2,}/g, ' '); }
+  const role = grab(/^(?:position|post|applied\s*for|applying\s*for|designation|job\s*title|role)\s*(?:applied\s*for)?\s*[:\-–]\s*(.+)$/i);
+  let desig = '';
+  if (role) for (const [re, d] of ROLE_MAP) if (re.test(role)){ desig = d; break; }
+  if (!desig){ let best = 1e9; for (const [re, d] of ROLE_MAP){ const m = flat.match(re); if (m && m.index < best && !(d === 'Accountant' && /hotel|restaurant|bar\b/i.test(flat) && !/accountant/i.test(flat))){ best = m.index; desig = d; } } }
+  if (role) f.role = role; if (desig){ f.designation = desig; f.department = DESIG_DEPT[desig] || ''; }
+  // education: the highest one mentioned
+  const EDU = [[/\bM\.?\s?B\.?\s?A\b|post\s*graduat|\bM\.?\s?Com\b|\bM\.?\s?Sc\b|\bM\.?\s?C\.?\s?A\b|\bM\.?\s?A\b(?!\w)|master/i, 'Post graduate'], [/\bB\.?\s?H\.?\s?M\b|hotel\s*management|\bB\.?\s?Sc\.?\s*(?:in\s*)?(?:HHA|hospitality|hotel)/i, 'Hotel management degree'],
+    [/\bB\.?\s?Tech\b|\bB\.?\s?E\b(?!\w)|\bB\.?\s?Com\b|\bB\.?\s?Sc\b|\bB\.?\s?A\b(?!\w)|\bB\.?\s?B\.?\s?A\b|\bB\.?\s?C\.?\s?A\b|graduat|degree|bachelor/i, 'Graduate'], [/diploma|polytechnic|\bI\.?T\.?I\b|craft\s*course|food\s*production|certificate\s*course/i, 'Diploma / ITI'],
+    [/intermediate|\binter\b|12th|\+2|\bH\.?S\.?C\b|\bX\s*I\s*I\b|higher\s*secondary|\bP\.?U\.?C\b/i, 'Intermediate / 12th'], [/\bS\.?S\.?C\b|10th|matricul|\bS\.?S\.?L\.?C\b|secondary\s*school|class\s*x\b/i, 'SSC / 10th']];
+  for (const [re, label] of EDU) if (re.test(flat)){ f.education = label; break; }
+  const sk = lines.findIndex(l => /^(key\s*|technical\s*|professional\s*)?skills|^strengths|^areas?\s*of\s*expertise/i.test(l));
+  if (sk >= 0){ const rest = lines[sk].replace(/^[^:\-–]*[:\-–]\s*/, '').replace(/^(key\s*|technical\s*|professional\s*)?skills\s*/i, ''); const more = []; for (let j = sk + 1; j < lines.length && more.length < 4 && !LABEL.test(lines[j]); j++) more.push(lines[j]); const s = [rest, ...more].filter(Boolean).join(', ').replace(/^[,\s]+/, '').replace(/\s*,\s*/g, ', '); if (s) f.skills = s.slice(0, 160); }
+  const sal = flat.match(/expected\s*(?:salary|ctc|pay)[^\n\d]{0,20}([\d,.]+)\s*(k|thousand|lakhs?|lpa|l\b)?(\s*(?:per\s*annum|p\.?\s?a\.?|annual|yearly))?/i);
+  if (sal){ let v = Number(sal[1].replace(/,/g, '')); const u = (sal[2] || '').toLowerCase(); if (/^k|thousand/.test(u)) v *= 1000; if (/lakh|lpa|^l$/.test(u)){ v *= 100000; v /= 12; } else if (sal[3]) v /= 12; if (v >= 3000 && v < 1000000) f.expected = Math.round(v); }
+  const np = flat.match(/notice\s*period\s*[:\-–]?\s*([^\n]{1,25})/i); if (np) f.noticeGiven = np[1].trim();
+  return f;
+}
+
+async function resumeRead(){
+  const file = ($('resFile') || {}).files && $('resFile').files[0], msg = $('resMsg'), btn = $('resBtn');
+  const say = t => { msg.className = 'small muted'; msg.textContent = t; };
+  if (!file){ msg.className = 'err'; msg.textContent = 'Choose the resume first (PDF, Word .docx or a photo).'; return; }
+  if (file.size > 15e6){ msg.className = 'err'; msg.textContent = 'This file is larger than 15 MB. Please upload a smaller copy.'; return; }
+  btn.disabled = true;
+  try {
+    const text = await resumeText(file, say), found = parseResume(text);
+    if (Object.keys(found).length < 2){ msg.className = 'err'; msg.textContent = 'Could not read details from this resume. Try a clearer photo or the PDF, or type the details below.'; return; }
+    const keep = offerCur || {};
+    // a new candidate: start clean, keep the letter settings (date, shift, probation…), take what the resume gave
+    offerCur = { date: keep.date || today(), validTill: addWorkDays(keep.date || today(), 7), probation: keep.probation ?? 3, notice: keep.notice ?? 30, hours: keep.hours || 9, shift: keep.shift || '5:00 PM – 1:00 AM', weeklyOff: keep.weeklyOff || 'one rotational weekly off', food: keep.food || 'Yes', accommodation: keep.accommodation || 'No', extra: keep.extra || '', ref: '',
+      empId: '', name: found.name || '', phone: found.phone || '', email: found.email || '', address: found.address || '', designation: found.designation || '', department: found.department || '', reportsTo: '', joinDate: '', gross: '', basic: '', hra: '', allow: '' };
+    resInfo = { file: file.name, found, text: String(text).slice(0, 4000), at: new Date().toISOString() };
+    hrOffer();
+    const need = offerMissing();
+    const m2 = $('resMsg'); m2.className = 'small'; m2.innerHTML = `<span style="color:var(--green,#3fb950)">✓ Resume read.</span> ${need.length ? `Please fill the <b>${need.length}</b> detail${need.length === 1 ? '' : 's'} marked in red, then press <b>Preview letter</b>.` : 'Check the details, then press <b>Preview letter</b>.'}`;
+    const first = need[0] && $('o_' + need[0][0]); if (first) setTimeout(() => first.focus(), 50);
+  } catch(e){
+    console.error(e); msg.className = 'err';
+    msg.textContent = e.message === 'doc' ? 'Old Word (.doc) files cannot be read here. Save it as PDF or .docx, or upload a photo of the resume.' : e.message === 'docx' ? 'This Word file could not be opened. Save it as PDF and try again.' : 'Could not read this file. Try a PDF or a clearer photo.';
+  } finally { const b = $('resBtn'); if (b) b.disabled = false; }
+}
+function offerMissing(){
+  const o = offerCur || {};
+  return OFFER_REQ.filter(([k]) => k === 'gross' ? !(Number(o.gross) > 0) : k === 'phone' ? String(o.phone || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').length !== 10 : !String(o[k] ?? '').trim());
+}
+function offerMarkNeeds(){
+  const need = new Set(offerMissing().map(x => x[0]));
+  OFFER_REQ.forEach(([k]) => { const el = $('o_' + k); if (el) el.closest('.field').classList.toggle('need', need.has(k)); });
+  const box = $('resNeed'); if (!box) return;
+  const list = OFFER_REQ.filter(([k]) => need.has(k));
+  box.innerHTML = list.length ? `<div class="small" style="margin:10px 0 6px;"><b style="color:#ff8a80">Still needed for the offer letter:</b></div><div class="chips">${list.map(([k, l]) => `<span class="chip" style="border-color:#e5484d" onclick="document.getElementById('o_${k}').focus()">${esc(l)}</span>`).join('')}</div>`
+    : `<div class="small" style="margin-top:10px;color:var(--green,#3fb950)">✓ All the details needed for the offer letter are filled in.</div>`;
+}
+function resumeSummary(){
+  if (!resInfo) return '';
+  const f = resInfo.found, rows = [['Name', f.name], ['Mobile', f.phone], ['Email', f.email], ['Address', f.address], ['Date of birth', f.dob ? fmtD(f.dob) : ''], ['Gender', f.gender], ["Father's name", f.father], ['Marital status', f.marital], ['Languages', f.languages],
+    ['Experience', f.experience], ['Worked at', f.lastJob], ['Role in resume', f.role || f.designation], ['Education', f.education], ['Skills', f.skills], ['Expected salary', f.expected ? '₹' + Number(f.expected).toLocaleString('en-IN') + ' / month' : ''], ['Notice period', f.noticeGiven]];
+  return `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px;"><div class="small muted" style="margin-bottom:6px;">From <b>${esc(resInfo.file)}</b> — please check, the reader can make mistakes:</div>
+    <table class="tbl" style="font-size:13px;"><tbody>${rows.map(([l, v]) => `<tr><td class="muted" style="width:150px;">${l}</td><td>${v ? esc(v) : '<span style="color:#ff8a80">not in resume</span>'}</td></tr>`).join('')}</tbody></table>
+    <div id="resNeed"></div></div>`;
+}
+function resumeClear(){ resInfo = null; offerCur = null; hrOffer(); }
+
 // ----- offer letter -----
 let offerCur = null;
 function offerFor(id){ closeModal(); hrView = 'offer'; tab('hrms'); offerFill(id); }
@@ -1861,22 +2045,35 @@ function hrOffer(){
   const o = offerCur || { date: today(), joinDate: addDays(today(), 7), validTill: addWorkDays(today(), 7), probation: 3, notice: 30, hours: 9, shift: '5:00 PM – 1:00 AM', weeklyOff: 'one rotational weekly off', designation: 'Steward / Waiter', department: 'Service', gross: '', food: 'Yes', accommodation: 'No' };
   offerCur = o;
   const f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="o_${k}" type="${t}" value="${esc(o[k] ?? '')}" ${extra} oninput="RD.offerSet('${k}',this.value)"></div>`;
-  const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="o_${k}" onchange="RD.offerSet('${k}',this.value)">${opts.map(x => `<option ${String(o[k] ?? '') === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
-  $('hrBody').innerHTML = `<div class="card"><h3>Offer letter</h3>
+  const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="o_${k}" onchange="RD.offerSet('${k}',this.value)">${o[k] ? '' : '<option value="" selected>— choose —</option>'}${opts.map(x => `<option ${String(o[k] ?? '') === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
+  $('hrBody').innerHTML = `<div class="card"><h3>New candidate from resume</h3>
+    <div class="muted small" style="margin-bottom:10px;">Upload the candidate's resume (PDF, Word .docx or a clear photo). Name, mobile, email, address and the role are read into the offer letter form; anything the resume doesn't have is marked in red for you to fill in.</div>
+    <div class="row" style="align-items:end;"><div class="field"><label>Resume</label><input type="file" id="resFile" accept="application/pdf,image/*,.docx,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"></div>
+      <div class="field" style="display:flex;gap:8px;"><button class="btn block" id="resBtn" onclick="RD.resumeRead()">Upload &amp; read resume</button>${resInfo ? '<button class="btn sec" onclick="RD.resumeClear()" title="Start a new letter">Clear</button>' : ''}</div></div>
+    <div class="small" id="resMsg"></div>${resumeSummary()}</div>
+    <div class="card"><h3>Offer letter</h3>
     <div class="row"><div class="field"><label>Fill from employee</label><select onchange="RD.offerFill(this.value)"><option value="">— new candidate —</option>${employees.filter(e => e.status !== 'Left').map(e => `<option value="${e.id}" ${o.empId === e.id ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)}</option>`).join('')}</select></div>${f('date', 'Letter date', 'date')}${f('ref', 'Reference no.', 'text', 'placeholder="auto"')}</div>
-    <div class="row">${f('name', 'Candidate name *')}${f('address', 'Candidate address')}${f('phone', 'Mobile / WhatsApp', 'tel')}</div>
-    <div class="row">${s('designation', 'Designation', DESIGNATIONS)}${s('department', 'Department', DEPTS)}${f('reportsTo', 'Reports to')}${f('joinDate', 'Joining date', 'date')}</div>
-    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', 'min="0"')}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}<div class="field"><label>Offer valid till (7 working days)</label><input id="o_validTill" type="date" value="${esc(o.validTill || '')}" readonly title="7 working days (Mon–Sat) from the letter date"></div></div>
+    <div class="row">${f('name', 'Candidate name *')}${f('phone', 'Mobile / WhatsApp *', 'tel', 'inputmode="numeric" placeholder="10-digit mobile"')}${f('email', 'Email', 'email')}</div>
+    <div class="row">${f('address', 'Candidate address *')}</div>
+    <div class="row">${s('designation', 'Designation *', DESIGNATIONS)}${s('department', 'Department *', DEPTS)}${f('reportsTo', 'Reports to')}${f('joinDate', 'Joining date *', 'date')}</div>
+    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', `min="0"${resInfo && resInfo.found.expected ? ` placeholder="Resume asks ₹${Number(resInfo.found.expected).toLocaleString('en-IN')}"` : ''}`)}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}<div class="field"><label>Offer valid till (7 working days)</label><input id="o_validTill" type="date" value="${esc(o.validTill || '')}" readonly title="7 working days (Mon–Sat) from the letter date"></div></div>
     <div class="row">${f('shift', 'Shift timing')}${f('hours', 'Working hours / day', 'number', 'min="1"')}${f('weeklyOff', 'Weekly off')}${s('food', 'Food on duty', ['Yes', 'No'])}${s('accommodation', 'Accommodation', ['No', 'Yes'])}</div>
     <div class="field"><label>Extra terms (optional, one per line)</label><textarea id="o_extra" rows="2" oninput="RD.offerSet('extra',this.value)">${esc(o.extra || '')}</textarea></div>
     <div class="err" id="oErr"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="RD.offerPreview()">Preview letter</button></div></div>
     <div id="offerOut"></div>`;
+  if (resInfo) offerMarkNeeds();
 }
-function offerSet(k, v){ offerCur[k] = v; if (k === 'date' && v){ offerCur.validTill = addWorkDays(v, 7); const e = $('o_validTill'); if (e) e.value = offerCur.validTill; } }
+function offerSet(k, v){
+  offerCur[k] = v; offerFileP = null;
+  if (k === 'date' && v){ offerCur.validTill = addWorkDays(v, 7); const e = $('o_validTill'); if (e) e.value = offerCur.validTill; }
+  if (k === 'designation' && DESIG_DEPT[v]){ offerCur.department = DESIG_DEPT[v]; const e = $('o_department'); if (e) e.value = v ? DESIG_DEPT[v] : e.value; }
+  const o = $('offerOut'); if (o && o.innerHTML) o.innerHTML = '';
+  if (resInfo || $('hrBody').querySelector('.field.need')) offerMarkNeeds();
+}
 function offerFill(id){
   const e = employees.find(x => x.id === id);
-  if (e) offerCur = { ...(offerCur || {}), empId: e.id, name: e.name, address: e.address || e.permAddress || '', phone: e.whatsapp || e.phone || '', designation: e.designation, department: e.department, reportsTo: e.reportsTo || '', joinDate: e.doj, gross: e.gross, basic: e.basic, hra: e.hra, allow: e.allow, probation: e.probation ?? 3, shift: e.shift || '', weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off', food: e.food || 'Yes', accommodation: e.accommodation || 'No', validTill: addWorkDays((offerCur && offerCur.date) || today(), 7) };
+  if (e){ resInfo = null; offerCur = { ...(offerCur || {}), empId: e.id, name: e.name, address: e.address || e.permAddress || '', phone: e.whatsapp || e.phone || '', email: e.email || '', designation: e.designation, department: e.department, reportsTo: e.reportsTo || '', joinDate: e.doj, gross: e.gross, basic: e.basic, hra: e.hra, allow: e.allow, probation: e.probation ?? 3, shift: e.shift || '', weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off', food: e.food || 'Yes', accommodation: e.accommodation || 'No', validTill: addWorkDays((offerCur && offerCur.date) || today(), 7) }; }
   else if (offerCur) offerCur.empId = '';
   hrOffer();
 }
@@ -1907,7 +2104,7 @@ function offerHtml(o){
   const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
   const sign = `<div style="margin-top:22px;">Warm regards,<br>For <b>${esc(hrSet.coName)}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:.9em;color:#555">${esc(hrSet.signTitle)}</span></div>`;
   const page1 = `<div style="display:flex;justify-content:space-between;font-size:.92em;"><span>Ref: ${esc(ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
-    <div style="margin:12px 0 0;">To,<br><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}</div>
+    <div style="margin:12px 0 0;">To,<br><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}${o.email ? '<br>Email: ' + esc(o.email) : ''}</div>
     <div style="text-align:center;font-weight:700;font-size:1.25em;letter-spacing:.12em;margin:16px 0 12px;">OFFER LETTER</div>
     <p style="margin:0 0 9px;">Dear ${esc(first)},</p>
     <p style="margin:0 0 9px;">It gives us great pleasure to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.</p>
@@ -1926,13 +2123,19 @@ function offerHtml(o){
 }
 function offerPreview(){
   const o = offerCur, err = $('oErr'); err.textContent = '';
+  const need = offerMissing();
+  offerMarkNeeds();
+  if (need.length){ err.textContent = `Please fill in: ${need.map(x => x[1]).join(', ')}.`; const f = $('o_' + need[0][0]); if (f) f.focus(); return; }
   if (!o.name || String(o.name).trim().length < 2) return err.textContent = 'Enter the candidate name.';
-  if (!(Number(o.gross) > 0)) return err.textContent = 'Enter the monthly gross salary.';
   $('offerOut').innerHTML = `<div class="card"><div id="offerPages"></div><div class="err" id="oErr2"></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.offerShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.offerPdf()">Download PDF</button><button class="btn sec" onclick="RD.offerPrint()">Print</button>${o.phone ? `<button class="btn sec" onclick="RD.offerWa()">Send WhatsApp message</button>` : ''}</div></div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.offerShareWa()" style="background:linear-gradient(180deg,#3ddc84,#1fa855);color:#05210f;">Share on WhatsApp</button><button class="btn sec" onclick="RD.offerPdf()">Download PDF</button><button class="btn sec" onclick="RD.offerPrint()">Print</button><button class="btn sec" onclick="RD.offerWa()">WhatsApp message only</button></div>
+    <div class="small muted" style="margin-top:8px;">On a phone, <b>Share on WhatsApp</b> opens the share sheet with the PDF: choose WhatsApp and then ${esc(String(o.name).split(' ')[0])}. On a computer, the PDF is downloaded and a WhatsApp chat with ${esc(o.phone)} opens; attach the PDF there (📎 → Document).</div></div>`;
+  offerFileP = offerPdfFile(o).catch(e => { console.error(e); return null; });
   showPages('offerPages', offerHtml(o));
   $('offerOut').scrollIntoView({ behavior: 'smooth' });
-  setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, designation: o.designation, gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), by: me.name, at: new Date().toISOString() }).catch(() => {});
+  const rf = resInfo ? resInfo.found : null;
+  setDoc(doc(collection(db, 'pubLetters')), { type: 'offer', empId: o.empId || '', name: o.name, phone: o.phone || '', email: o.email || '', address: o.address || '', designation: o.designation, department: o.department || '', gross: Number(o.gross) || 0, joinDate: o.joinDate || '', date: o.date || today(), validTill: o.validTill || addWorkDays(o.date || today(), 7), by: me.name, at: new Date().toISOString(),
+    ...(rf ? { source: 'resume', resumeFile: resInfo.file, resume: { dob: rf.dob || '', gender: rf.gender || '', father: rf.father || '', experience: rf.experience || '', lastJob: rf.lastJob || '', education: rf.education || '', skills: rf.skills || '', languages: rf.languages || '', expected: rf.expected || 0 } } : {}) }).catch(() => {});
 }
 
 // ----- joining letter (against an employee) -----
@@ -2035,7 +2238,22 @@ const offerName = o => `Offer-Letter-${String(o.name || 'candidate').replace(/[^
 async function offerShare(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await offerPdfFile(offerCur), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
 async function offerPdf(){ const e = $('oErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await offerPdfFile(offerCur)); e.textContent = ''; } catch(x){ e.textContent = 'Could not create the PDF.'; } }
 function offerPrint(){ printHtml(offerHtml(offerCur)); }
-function offerWa(){ const o = offerCur; openWa(o.phone, `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. Your offer letter is attached / will be shared shortly. This offer is valid for 7 working days, up to ${fmtD(o.validTill || addWorkDays(o.date || today(), 7))}; please confirm your acceptance by then.`); }
+const offerMsg = (o, attached) => `Dear ${o.name}, congratulations! ${hrSet.coName} is pleased to offer you the position of ${o.designation} with a monthly gross salary of ₹${Number(o.gross).toLocaleString('en-IN')}, joining on ${fmtD(o.joinDate)}. ${attached ? 'Your offer letter is attached.' : 'Your offer letter will be shared shortly.'} This offer is valid for 7 working days, up to ${fmtD(o.validTill || addWorkDays(o.date || today(), 7))}; please sign and send back your acceptance by then.\n\n${hrSet.coName}, ${hrSet.addr1} ${hrSet.addr2} · ${hrSet.phone}`;
+function offerWa(){ const o = offerCur; if (!o.phone) return ($('oErr2').textContent = 'Enter the candidate\'s mobile number first.'); openWa(o.phone, offerMsg(o, false)); }
+let offerFileP = null;                   // the PDF is made when the preview opens, so the share sheet can open straight away on a tap
+async function offerShareWa(){
+  const o = offerCur, e = $('oErr2'); e.textContent = 'Preparing the PDF…';
+  try {
+    const file = (offerFileP && await offerFileP) || await offerPdfFile(o), text = offerMsg(o, true);
+    if (navigator.canShare && navigator.canShare({ files: [file] })){
+      try { await navigator.share({ files: [file], text, title: file.name }); e.textContent = ''; return; }
+      catch(x){ if (x.name === 'AbortError'){ e.textContent = ''; return; } }
+    }
+    downloadFile(file);
+    if (o.phone){ openWa(o.phone, text); e.textContent = `The PDF "${file.name}" was downloaded and a WhatsApp chat with ${o.phone} was opened. Attach the PDF in that chat (📎 → Document) and send.`; }
+    else e.textContent = 'The PDF was downloaded. Attach it in WhatsApp.';
+  } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; }
+}
 
 // ----- letterhead & HR settings -----
 function hrSettings(){
@@ -2498,7 +2716,7 @@ async function publishMenu(){
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
   invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
 Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
-  offerFor, offerSet, offerFill, offerPreview, offerShare, offerPdf, offerPrint, offerWa, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
+  offerFor, offerSet, offerFill, offerPreview, offerShare, offerShareWa, offerPdf, offerPrint, offerWa, resumeRead, resumeClear, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
 Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
 </script>
 <div id="tpInstallHelp" class="hidden" style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;padding:16px" onclick="if(event.target===this)this.classList.add('hidden')">
