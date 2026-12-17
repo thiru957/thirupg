@@ -1551,7 +1551,15 @@ function slipDraw(d, L, r, D, M){                   // one payslip; D = days in 
   const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '-';
   L.heading(`PAYSLIP FOR ${monthName(M).toUpperCase()}`, { center: true, size: 13, cs: 2, gap: 16 });
   const info = [['Employee', r.name, 'Employee code', r.code], ['Designation', r.designation, 'Department', r.department || ''], ['Date of joining', fmtD(r.doj), 'Paid by', `${r.payMode || ''}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}`], ['Days in month', String(D), 'Paid days / LOP', `${r.paidDays} / ${c.lop}`]];
-  info.forEach(row => { L.ensure(18); [0, 2].forEach(k => { const x = L.L + (k ? 250 : 0); d.text(x, L.y + 10, row[k], { size: 9.5, color: '#000000' }); d.text(x + 95, L.y + 10, row[k + 1], { size: 9.8, color: '#000000', font: k === 0 && row[0] === 'Employee' ? 'B' : 'H' }); }); d.line(L.L, L.y + 16, L.R, L.y + 16, { color: '#000000', w: 0.4 }); L.y += 20; });
+  // two label/value columns; a long value (e.g. a long name) wraps onto more lines and the row grows, so nothing overlaps
+  const COLS = [{ lx: L.L, vx: L.L + 88, vw: 158 }, { lx: L.L + 262, vx: L.L + 262 + 92, vw: L.R - (L.L + 262 + 92) }], LH = 12.5;
+  info.forEach(row => {
+    const cells = [0, 2].map((k, ci) => { const bold = k === 0 && row[0] === 'Employee'; return { label: row[k], bold, lines: L.lines([{ t: String(row[k + 1] ?? ''), b: bold }], COLS[ci].vw, 9.8).map(ln => ln.map(x => x.t).join('')) }; });
+    const n = Math.max(1, ...cells.map(c => c.lines.length)), h = n * LH + 7;
+    L.ensure(h + 2);
+    cells.forEach((c, ci) => { d.text(COLS[ci].lx, L.y + 10, c.label, { size: 9.5, color: '#000000' }); c.lines.forEach((t, li) => d.text(COLS[ci].vx, L.y + 10 + li * LH, t, { size: 9.8, color: '#000000', font: c.bold ? 'B' : 'H' })); });
+    d.line(L.L, L.y + h, L.R, L.y + h, { color: '#000000', w: 0.4 }); L.y += h + 4;
+  });
   L.space(12);
   const half = (L.R - L.L - 14) / 2, top = L.y;
   const earn = [['Earnings', 'Rs.'], ['Basic', c.basic.toLocaleString('en-IN')], ['HRA', c.hra.toLocaleString('en-IN')], ['Other allowance', c.allow.toLocaleString('en-IN')]];
@@ -1829,8 +1837,8 @@ function slipHtml(r, D = payRun.D, M = payMonth){
   const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '—';
   const row = (a, b) => `<tr><td style="padding:6px 8px;border:1px solid #000;">${a}</td><td style="padding:6px 8px;border:1px solid #000;text-align:right;">${b}</td></tr>`;
   return paper(`<div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.06em;margin-bottom:14px;">PAYSLIP FOR ${monthName(M).toUpperCase()}</div>
-    <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;"><tbody>
-      <tr><td style="padding:4px 0;width:25%;color:#000">Employee</td><td style="width:25%"><b>${esc(r.name)}</b></td><td style="width:25%;color:#000">Employee code</td><td>${esc(r.code)}</td></tr>
+    <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;table-layout:fixed;"><colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup><tbody>
+      <tr><td style="padding:4px 0;color:#000">Employee</td><td style="padding-right:10px;"><b style="word-break:break-word;">${esc(r.name)}</b></td><td style="color:#000">Employee code</td><td>${esc(r.code)}</td></tr>
       <tr><td style="padding:4px 0;color:#000">Designation</td><td>${esc(r.designation)}</td><td style="color:#000">Department</td><td>${esc(r.department || '')}</td></tr>
       <tr><td style="padding:4px 0;color:#000">Date of joining</td><td>${fmtD(r.doj)}</td><td style="color:#000">Paid by</td><td>${esc(r.payMode || '')}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}</td></tr>
       <tr><td style="padding:4px 0;color:#000">Days in month</td><td>${D}</td><td style="color:#000">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
