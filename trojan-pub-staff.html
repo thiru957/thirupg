@@ -1539,9 +1539,15 @@ async function offerPdfFile(o){
 }
 
 async function slipPdfFile(r){
-  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d), c = payCalc(r, payRun.D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '-';
-  L.heading(`PAYSLIP FOR ${monthName(payMonth).toUpperCase()}`, { center: true, size: 13, cs: 2, gap: 16 });
-  const info = [['Employee', r.name, 'Employee code', r.code], ['Designation', r.designation, 'Department', r.department || ''], ['Date of joining', fmtD(r.doj), 'Paid by', `${r.payMode || ''}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}`], ['Days in month', String(payRun.D), 'Paid days / LOP', `${r.paidDays} / ${c.lop}`]];
+  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  slipDraw(d, L, r, payRun.D, payMonth);
+  L.footers();
+  return new File([d.output()], slipName(r), { type: 'application/pdf' });
+}
+function slipDraw(d, L, r, D, M){                   // one payslip; D = days in month, M = 'YYYY-MM'
+  const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '-';
+  L.heading(`PAYSLIP FOR ${monthName(M).toUpperCase()}`, { center: true, size: 13, cs: 2, gap: 16 });
+  const info = [['Employee', r.name, 'Employee code', r.code], ['Designation', r.designation, 'Department', r.department || ''], ['Date of joining', fmtD(r.doj), 'Paid by', `${r.payMode || ''}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}`], ['Days in month', String(D), 'Paid days / LOP', `${r.paidDays} / ${c.lop}`]];
   info.forEach(row => { L.ensure(18); [0, 2].forEach(k => { const x = L.L + (k ? 250 : 0); d.text(x, L.y + 10, row[k], { size: 9.5, color: GREY }); d.text(x + 95, L.y + 10, row[k + 1], { size: 9.8, font: k === 0 && row[0] === 'Employee' ? 'B' : 'H' }); }); d.line(L.L, L.y + 16, L.R, L.y + 16, { color: '#e2dccd' }); L.y += 20; });
   L.space(12);
   const half = (L.R - L.L - 14) / 2, top = L.y;
@@ -1556,16 +1562,14 @@ async function slipPdfFile(r){
   L.para(`Rupees ${words(c.net)} only`, { size: 10 });
   if (r.remarks) L.para('Remarks: ' + r.remarks, { size: 10 });
   L.space(16); L.para('This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.', { size: 8.5, color: '#777777' });
-  L.footers();
-  return new File([d.output()], slipName(r), { type: 'application/pdf' });
 }
 
 // ================= HRMS (admin) =================
 let hrView = 'emp', empQ = '', empShowLeft = false;
 function rHrms(){
-  const tabs = [['emp', 'Employees'], ['att', 'Attendance'], ['pay', 'Payroll & payslips'], ['offer', 'Offer letter'], ['join', 'Joining letter'], ['hrset', 'Letterhead & settings']];
+  const tabs = [['emp', 'Employees'], ['att', 'Attendance'], ['pay', 'Payroll & payslips'], ['offer', 'Offer letter'], ['join', 'Joining letter'], ['hrset', 'Letterhead & settings'], ['bk', 'HRMS admin']];
   $('v-hrms').innerHTML = `<div class="chips" style="margin-bottom:14px;">${tabs.map(([k, l]) => `<span class="chip ${hrView === k ? 'on' : ''}" onclick="RD.hrGo('${k}')">${l}</span>`).join('')}</div><div id="hrBody"></div>`;
-  ({ emp: hrEmp, att: () => attDraw('hrBody'), pay: hrPay, offer: hrOffer, join: hrJoin, hrset: hrSettings })[hrView]();
+  ({ emp: hrEmp, att: () => attDraw('hrBody'), pay: hrPay, offer: hrOffer, join: hrJoin, hrset: hrSettings, bk: hrBk })[hrView]();
 }
 function hrGo(k){ hrView = k; rHrms(); }
 
@@ -1818,15 +1822,15 @@ function payCsv(){
   csv([['Code', 'Name', 'Designation', 'Days in month', 'Paid days', 'LOP days', 'Basic', 'HRA', 'Other allowance', 'Overtime', 'Incentive', 'Gross earnings', 'Advance', 'Fine', 'Other deductions', 'Total deductions', 'Net pay', 'Paid by', 'Bank', 'Account', 'IFSC', 'UPI'],
     ...rows.map(r => { const c = payCalc(r, payRun.D); return [r.code, r.name, r.designation, payRun.D, r.paidDays, c.lop, c.basic, c.hra, c.allow, c.ot, c.inc, c.earn, r.advance, r.fine, r.otherDed, c.ded, c.net, r.payMode, r.bankName, r.bankAc, r.ifsc, r.upi]; })], `salary-${payMonth}.csv`);
 }
-function slipHtml(r){
-  const c = payCalc(r, payRun.D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '—';
+function slipHtml(r, D = payRun.D, M = payMonth){
+  const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '—';
   const row = (a, b) => `<tr><td style="padding:6px 8px;border:1px solid #ddd;">${a}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${b}</td></tr>`;
-  return paper(`<div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.06em;margin-bottom:14px;">PAYSLIP FOR ${monthName(payMonth).toUpperCase()}</div>
+  return paper(`<div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.06em;margin-bottom:14px;">PAYSLIP FOR ${monthName(M).toUpperCase()}</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;"><tbody>
       <tr><td style="padding:4px 0;width:25%;color:#666">Employee</td><td style="width:25%"><b>${esc(r.name)}</b></td><td style="width:25%;color:#666">Employee code</td><td>${esc(r.code)}</td></tr>
       <tr><td style="padding:4px 0;color:#666">Designation</td><td>${esc(r.designation)}</td><td style="color:#666">Department</td><td>${esc(r.department || '')}</td></tr>
       <tr><td style="padding:4px 0;color:#666">Date of joining</td><td>${fmtD(r.doj)}</td><td style="color:#666">Paid by</td><td>${esc(r.payMode || '')}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}</td></tr>
-      <tr><td style="padding:4px 0;color:#666">Days in month</td><td>${payRun.D}</td><td style="color:#666">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
+      <tr><td style="padding:4px 0;color:#666">Days in month</td><td>${D}</td><td style="color:#666">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
     <div style="display:flex;gap:16px;">
       <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Earnings</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">₹</th></tr></thead>
         <tbody>${row('Basic', c.basic.toLocaleString('en-IN'))}${row('HRA', c.hra.toLocaleString('en-IN'))}${row('Other allowance', c.allow.toLocaleString('en-IN'))}${c.ot ? row(`Overtime (${r.otHrs} hrs)`, c.ot.toLocaleString('en-IN')) : ''}${c.inc ? row('Incentive / service charge', c.inc.toLocaleString('en-IN')) : ''}
@@ -2256,6 +2260,153 @@ async function offerShareWa(){
 }
 
 // ----- letterhead & HR settings -----
+// ================= HRMS admin: back-dated offer letter & payslips =================
+// Everything here lives only in this screen (the variable `bk`). Nothing is written to Firebase:
+// no employee, attendance, payroll or letters-log record is created or changed.
+let bk = null, bkSlipCur = null;
+function bkBlank(){
+  const j = addMonths(today(), -6);
+  return { empId: '', name: '', code: '', phone: '', email: '', address: '', designation: 'Steward / Waiter', department: 'Service', reportsTo: '',
+    date: addDays(j, -7), ref: '', joinDate: j, gross: '', basic: '', hra: '', allow: '', otRate: '', probation: 3, notice: 30, hours: 9, shift: '5:00 PM – 1:00 AM',
+    weeklyOff: 'one rotational weekly off', food: 'Yes', accommodation: 'No', extra: '', payMode: 'Bank transfer', bankAc: '',
+    from: j.slice(0, 7), to: prevMonth(), months: {} };
+}
+function hrBk(){
+  bk = bk || bkBlank(); const o = bk;
+  const f = (k, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input id="b_${k}" type="${t}" value="${esc(o[k] ?? '')}" ${extra} oninput="RD.bkSet('${k}',this.value)"></div>`;
+  const s = (k, l, opts) => `<div class="field"><label>${l}</label><select id="b_${k}" onchange="RD.bkSet('${k}',this.value)">${opts.map(x => `<option ${String(o[k] ?? '') === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
+  const sub = t => `<div class="small" style="margin:16px 0 6px;font-weight:700;letter-spacing:.06em;color:var(--amber);">${t}</div>`;
+  $('hrBody').innerHTML = `<div class="card"><h3>HRMS admin · back-dated offer letter &amp; payslips</h3>
+    <div class="small" style="padding:9px 12px;border:1px solid var(--amber);border-radius:8px;margin-bottom:12px;">For an employee who needs an offer letter or payslips for earlier dates. <b>Nothing on this screen is saved</b>: it does not add or change employees, attendance, payroll or the letters log. The details stay here only until you press <b>Clear</b> or close the app.</div>
+    <div class="row"><div class="field"><label>Copy details from an employee (optional)</label><select onchange="RD.bkFrom(this.value)"><option value="">— type the details below —</option>${employees.map(e => `<option value="${e.id}" ${o.empId === e.id ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)}${e.status === 'Left' ? ' (left)' : ''}</option>`).join('')}</select></div></div>
+    <div class="small muted">Copying fills name, contact, role and salary only. The dates stay as you enter them below, and the employee's record is not touched.</div>
+    ${sub('EMPLOYEE')}
+    <div class="row">${f('name', 'Employee name *')}${f('code', 'Employee code')}${f('phone', 'Mobile / WhatsApp', 'tel', 'inputmode="numeric"')}${f('email', 'Email', 'email')}</div>
+    <div class="row">${f('address', 'Address')}</div>
+    <div class="row">${s('designation', 'Designation *', DESIGNATIONS)}${s('department', 'Department *', DEPTS)}${f('reportsTo', 'Reports to')}${f('joinDate', 'Joining date *', 'date', `max="${today()}"`)}</div>
+    ${sub('SALARY (MONTHLY, AS ON THOSE DATES)')}
+    <div class="row">${f('gross', 'Monthly gross ₹ *', 'number', 'min="0"')}${f('basic', 'Basic ₹', 'number', 'min="0"')}${f('hra', 'HRA ₹', 'number', 'min="0"')}${f('allow', 'Other allowance ₹', 'number', 'min="0"')}${f('otRate', 'Overtime ₹ / hour', 'number', 'min="0"')}</div>
+    <div class="small muted">Entering the gross splits it as Basic 50%, HRA 20%, Other allowance 30%. Change Basic or HRA if needed; Other allowance makes up the rest.</div>
+    ${sub('OFFER LETTER')}
+    <div class="row">${f('date', 'Letter date *', 'date', `max="${today()}"`)}${f('ref', 'Reference no.', 'text', 'placeholder="auto"')}${f('probation', 'Probation (months)', 'number', 'min="0"')}${f('notice', 'Notice period (days)', 'number', 'min="0"')}</div>
+    <div class="row">${f('shift', 'Shift timing')}${f('hours', 'Working hours / day', 'number', 'min="1"')}${f('weeklyOff', 'Weekly off')}${s('food', 'Food on duty', ['Yes', 'No'])}${s('accommodation', 'Accommodation', ['No', 'Yes'])}</div>
+    <div class="field"><label>Extra terms (optional, one per line)</label><textarea id="b_extra" rows="2" oninput="RD.bkSet('extra',this.value)">${esc(o.extra || '')}</textarea></div>
+    <div class="err" id="bErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="RD.bkOfferPreview()">Preview offer letter</button><button class="btn sec" onclick="RD.bkClear()">Clear</button></div></div>
+    <div id="bkOffer"></div>
+    <div class="card"><h3>Back-dated payslips</h3>
+    <div class="row">${f('from', 'From month *', 'month', `max="${today().slice(0, 7)}"`)}${f('to', 'To month *', 'month', `max="${today().slice(0, 7)}"`)}${s('payMode', 'Paid by', ['Bank transfer', 'Cash', 'UPI', 'Cheque'])}${f('bankAc', 'Bank account no. (shown as XXXX + last 4)')}</div>
+    <div class="small muted" style="margin-bottom:8px;">Each month starts at full paid days (from the joining date in the joining month). Change paid days, overtime, incentive or deductions for any month below.</div>
+    <div id="bkSlips"></div></div>`;
+  bkSlipsDraw();
+}
+function bkSet(k, v){
+  const o = bk; o[k] = v;
+  const put = (id, val) => { const e = $('b_' + id); if (e) e.value = val; };
+  if (k === 'gross'){ const g = Number(v) || 0; o.basic = Math.round(g * 0.5); o.hra = Math.round(g * 0.2); o.allow = g - o.basic - o.hra; ['basic', 'hra', 'allow'].forEach(x => put(x, g ? o[x] : '')); }
+  if (k === 'basic' || k === 'hra'){ o.allow = Math.max(0, (Number(o.gross) || 0) - (Number(o.basic) || 0) - (Number(o.hra) || 0)); put('allow', o.allow); }
+  if (k === 'designation' && DESIG_DEPT[v]){ o.department = DESIG_DEPT[v]; put('department', o.department); }
+  if (k === 'joinDate' && v && (o.from || '') < v.slice(0, 7)){ o.from = v.slice(0, 7); put('from', o.from); }
+  const out = $('bkOffer'); if (out && out.innerHTML && !['from', 'to', 'payMode', 'bankAc', 'otRate'].includes(k)) out.innerHTML = '';
+  if (['gross', 'basic', 'hra', 'allow', 'otRate', 'joinDate', 'from', 'to', 'name', 'designation'].includes(k)) bkSlipsDraw();
+}
+function bkSplit(){ bkSet('gross', bk.gross); }
+function bkFrom(id){
+  const e = employees.find(x => x.id === id); if (!e){ bk.empId = ''; return; }
+  Object.assign(bk, { empId: e.id, name: e.name || '', code: e.code || '', phone: e.whatsapp || e.phone || '', email: e.email || '', address: e.address || e.permAddress || '',
+    designation: e.designation || bk.designation, department: e.department || bk.department, reportsTo: e.reportsTo || '', gross: e.gross || '', basic: e.basic || '', hra: e.hra || '', allow: e.allow || '',
+    otRate: e.otRate || hrSet.otRate || '', probation: e.probation ?? bk.probation, shift: e.shift || bk.shift, weeklyOff: e.weeklyOff && e.weeklyOff !== 'Rotational' ? `${e.weeklyOff} as weekly off` : 'one rotational weekly off',
+    food: e.food || 'Yes', accommodation: e.accommodation || 'No', payMode: e.payMode || bk.payMode, bankAc: e.bankAc || '' });
+  hrBk();
+}
+function bkClear(){ if (!confirm('Clear everything on this screen?')) return; bk = null; hrBk(); }
+function bkNeed(forSlips){
+  const o = bk, need = [];
+  if (!String(o.name || '').trim()) need.push('employee name'); if (!o.designation) need.push('designation'); if (!o.department) need.push('department');
+  if (!o.joinDate) need.push('joining date'); if (!(Number(o.gross) > 0)) need.push('monthly gross');
+  if (!forSlips && !o.date) need.push('letter date');
+  return need;
+}
+// ----- offer letter (reuses the normal offer letter layout; nothing is logged) -----
+function bkOffer(){ const o = bk; return { ...o, name: String(o.name).trim(), validTill: addWorkDays(o.date || today(), 7) }; }
+function bkOfferPreview(){
+  const err = $('bErr'), need = bkNeed(false); err.textContent = '';
+  if (need.length) return (err.textContent = 'Please fill in: ' + need.join(', ') + '.');
+  if (bk.date > bk.joinDate) return (err.textContent = 'The letter date should be on or before the joining date.');
+  const o = bkOffer();
+  $('bkOffer').innerHTML = `<div class="card"><h3>Offer letter · ${esc(o.name)} <span class="badge b-warn">Not saved</span></h3><div id="bkOfferPages"></div><div class="err" id="bErr2"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.bkOfferShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.bkOfferPdf()">Download PDF</button><button class="btn sec" onclick="RD.bkOfferPrint()">Print</button></div></div>`;
+  showPages('bkOfferPages', offerHtml(o));
+  $('bkOffer').scrollIntoView({ behavior: 'smooth' });
+}
+async function bkOfferPdf(){ const e = $('bErr2'); e.textContent = 'Preparing PDF…'; try { downloadFile(await offerPdfFile(bkOffer())); e.textContent = ''; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+async function bkOfferShare(){ const e = $('bErr2'); e.textContent = 'Preparing PDF…'; try { const o = bkOffer(); const shared = await sharePdf(await offerPdfFile(o), `Offer letter from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+function bkOfferPrint(){ printHtml(offerHtml(bkOffer())); }
+// ----- payslips -----
+function bkMonthList(){
+  const o = bk, out = []; if (!o.from || !o.to || o.from > o.to) return out;
+  let m = o.from; while (m <= o.to && out.length < 36){ out.push(m); m = addMonths(m + '-01', 1).slice(0, 7); }
+  return out;
+}
+function bkRow(ym){
+  const o = bk, D = daysIn(ym), jm = (o.joinDate || '').slice(0, 7);
+  const full = ym === jm ? D - Number(o.joinDate.slice(8, 10)) + 1 : (ym < jm ? 0 : D);
+  const x = o.months[ym] || {};
+  return { D, M: ym, r: { name: String(o.name || '').trim(), code: o.code || '', designation: o.designation, department: o.department, doj: o.joinDate, payMode: o.payMode, bankAc: o.bankAc,
+    gross: Number(o.gross) || 0, basic: Number(o.basic) || 0, hra: Number(o.hra) || 0, allow: Number(o.allow) || 0, otRate: Number(o.otRate) || 0,
+    paidDays: x.paidDays ?? full, otHrs: x.otHrs ?? 0, incentive: x.incentive ?? 0, advance: x.advance ?? 0, fine: x.fine ?? 0, otherDed: x.otherDed ?? 0, remarks: x.remarks ?? '' } };
+}
+function bkSlipsDraw(){
+  const box = $('bkSlips'); if (!box || !bk) return;
+  const need = bkNeed(true), o = bk, jm = (o.joinDate || '').slice(0, 7);
+  if (need.length) return (box.innerHTML = `<div class="muted small">Fill in ${need.join(', ')} above to see the payslips.</div>`);
+  if (!o.from || !o.to || o.from > o.to) return (box.innerHTML = '<div class="err">Choose a “From” month that is on or before the “To” month.</div>');
+  if (o.from < jm) return (box.innerHTML = `<div class="err">The “From” month is before the joining month (${monthName(jm)}).</div>`);
+  if (o.to > today().slice(0, 7)) return (box.innerHTML = '<div class="err">The “To” month cannot be in the future.</div>');
+  const list = bkMonthList().map(bkRow);
+  const inp = (ym, k, v, w = 74, step = 'any') => `<input type="number" min="0" step="${step}" style="width:${w}px;text-align:right" value="${esc(v)}" oninput="RD.bkM('${ym}','${k}',this.value)">`;
+  const tot = list.reduce((t, x) => t + payCalc(x.r, x.D).net, 0);
+  box.innerHTML = `<div class="scroll"><table><thead><tr><th>Month</th><th class="num">Days</th><th class="num">Paid days</th><th class="num">OT hrs</th><th class="num">Incentive ₹</th><th class="num">Advance ₹</th><th class="num">Fine ₹</th><th class="num">Other ded. ₹</th><th>Remarks</th><th class="num">Net pay</th><th></th></tr></thead><tbody>
+    ${list.map(x => { const r = x.r, c = payCalc(r, x.D);
+      return `<tr><td><b>${monthName(x.M)}</b></td><td class="num">${x.D}</td><td class="num">${inp(x.M, 'paidDays', r.paidDays, 64, '0.5')}</td><td class="num">${inp(x.M, 'otHrs', r.otHrs, 58, '0.5')}</td>
+        <td class="num">${inp(x.M, 'incentive', r.incentive)}</td><td class="num">${inp(x.M, 'advance', r.advance)}</td><td class="num">${inp(x.M, 'fine', r.fine)}</td><td class="num">${inp(x.M, 'otherDed', r.otherDed)}</td>
+        <td><input type="text" style="width:130px" value="${esc(r.remarks)}" oninput="RD.bkM('${x.M}','remarks',this.value)"></td>
+        <td class="num"><b id="bkn_${x.M}">${inr(c.net)}</b></td><td><button class="btn sec sm" onclick="RD.bkSlip('${x.M}')">View</button></td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="9"><b>${list.length} payslip${list.length === 1 ? '' : 's'}</b></td><td class="num"><b id="bkTot">${inr(tot)}</b></td><td></td></tr></tfoot></table></div>
+    <div class="err" id="bkErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn" onclick="RD.bkAllShare()">Share all payslips (one PDF)</button><button class="btn sec" onclick="RD.bkAllPdf()">Download all (one PDF)</button><button class="btn sec" onclick="RD.bkAllPrint()">Print all</button></div>`;
+}
+function bkM(ym, k, v){
+  const m = bk.months[ym] = bk.months[ym] || {};
+  m[k] = k === 'remarks' ? v : (v === '' ? 0 : Number(v));
+  if (k === 'paidDays'){ const D = daysIn(ym); if (m.paidDays > D) m.paidDays = D; }
+  const x = bkRow(ym), el = $('bkn_' + ym); if (el) el.textContent = inr(payCalc(x.r, x.D).net);
+  const t = $('bkTot'); if (t) t.textContent = inr(bkMonthList().map(bkRow).reduce((s, y) => s + payCalc(y.r, y.D).net, 0));
+}
+const bkFile = s => String(s || 'employee').replace(/[^A-Za-z0-9]+/g, '-');
+function bkSlip(ym){
+  bkSlipCur = bkRow(ym); const r = bkSlipCur.r;
+  openModal(`<div id="bkSlipPages"></div><div class="err" id="bkSlipErr"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" onclick="RD.bkSlipShare()">Share PDF (WhatsApp)</button><button class="btn sec" onclick="RD.bkSlipPdf()">Download PDF</button><button class="btn sec" onclick="RD.bkSlipPrint()">Print</button><button class="btn sec" onclick="RD.closeModal()">Close</button></div>`);
+  document.querySelector('#modalHost .box').style.maxWidth = '900px';
+  showPages('bkSlipPages', slipHtml(r, bkSlipCur.D, bkSlipCur.M));
+}
+async function bkSlipsFile(list, name){
+  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  list.forEach((x, i) => { if (i) L.newPage(); slipDraw(d, L, x.r, x.D, x.M); });
+  L.footers();
+  return new File([d.output()], name, { type: 'application/pdf' });
+}
+const bkOneName = x => `Payslip-${bkFile(x.r.name)}-${x.M}.pdf`;
+const bkAllName = () => `Payslips-${bkFile(bk.name)}-${bk.from}-to-${bk.to}.pdf`;
+async function bkSlipPdf(){ const e = $('bkSlipErr'); e.textContent = 'Preparing PDF…'; try { downloadFile(await bkSlipsFile([bkSlipCur], bkOneName(bkSlipCur))); e.textContent = ''; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+async function bkSlipShare(){ const e = $('bkSlipErr'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await bkSlipsFile([bkSlipCur], bkOneName(bkSlipCur)), `Payslip for ${monthName(bkSlipCur.M)} from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+function bkSlipPrint(){ printHtml(slipHtml(bkSlipCur.r, bkSlipCur.D, bkSlipCur.M)); }
+function bkAll(){ return bkMonthList().map(bkRow); }
+async function bkAllPdf(){ const e = $('bkErr'); e.textContent = 'Preparing PDF…'; try { downloadFile(await bkSlipsFile(bkAll(), bkAllName())); e.textContent = ''; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+async function bkAllShare(){ const e = $('bkErr'); e.textContent = 'Preparing PDF…'; try { const shared = await sharePdf(await bkSlipsFile(bkAll(), bkAllName()), `Payslips ${monthName(bk.from)} to ${monthName(bk.to)} from ${hrSet.coName}`); e.textContent = shared ? '' : 'This device cannot share files directly: the PDF was downloaded. Attach it in WhatsApp.'; } catch(x){ console.error(x); e.textContent = 'Could not create the PDF.'; } }
+function bkAllPrint(){ printHtml(bkAll().map(x => slipHtml(x.r, x.D, x.M)).join('')); }
+
 function hrSettings(){
   const h = hrSet, f = (k, l, t = 'text') => `<div class="field"><label>${l}</label><input id="h_${k}" type="${t}" value="${esc(h[k] ?? '')}"></div>`;
   $('hrBody').innerHTML = `<div class="card"><h3>Letterhead</h3><div class="small muted" style="margin-bottom:10px;">Used on offer letters, payslips and other staff letters.</div>
@@ -2716,6 +2867,7 @@ async function publishMenu(){
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
   invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
 Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
+  bkSet, bkFrom, bkSplit, bkClear, bkOfferPreview, bkOfferPdf, bkOfferShare, bkOfferPrint, bkM, bkSlip, bkSlipPdf, bkSlipShare, bkSlipPrint, bkAllPdf, bkAllShare, bkAllPrint,
   offerFor, offerSet, offerFill, offerPreview, offerShare, offerShareWa, offerPdf, offerPrint, offerWa, resumeRead, resumeClear, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
 Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
 </script>
