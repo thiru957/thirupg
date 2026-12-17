@@ -311,7 +311,7 @@ function start(){
   const since = addDays(today(), -45);
   if (isAdmin() || role() === 'cashier') unsubs.push(onSnapshot(query(collection(db, 'pubBills'), where('date', '>=', since)), s => { recentBills = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')); refresh(['dash', 'bills']); }));
   if (isAdmin()) unsubs.push(onSnapshot(collection(db, 'pubUsers'), s => { users = s.docs.map(d => ({ uid: d.id, ...d.data() })); refresh(['users']); }));
-  unsubs.push(onSnapshot(doc(db, 'pubSettings', 'hr'), s => { if (s.exists()) hrSet = { ...HR_DEFAULT, ...s.data() }; }, () => {}));
+  unsubs.push(onSnapshot(doc(db, 'pubSettings', 'hr'), s => { if (s.exists()) hrSet = hrFix(s.data()); }, () => {}));
   if (isAdmin() || role() === 'manager') unsubs.push(onSnapshot(collection(db, 'pubStaffDir'), s => { staffDir = s.docs.map(d => ({ id: d.id, ...d.data() })); if (curTab === 'att' || (curTab === 'hrms' && hrView === 'att')) attPaint(); }, e => console.error(e)));
   if (isAdmin()) unsubs.push(onSnapshot(collection(db, 'pubEmployees'), s => { employees = s.docs.map(d => ({ id: d.id, ...d.data() })); if (curTab === 'hrms' && hrView === 'emp') hrEmp(); }, e => console.error(e)));
   tab(TABS[me.role][0]);
@@ -1229,10 +1229,13 @@ async function icdcSave(){
 
 
 // ================= LETTERHEAD (offer letters, payslips, all staff communication) =================
+// HRMS documents (offer / joining letters, payslips, staff messages) are issued by the company, not the pub brand.
+const HR_CO = 'LALITHADEVI FOOD AND BEVERAGES PRIVATE LIMITED';
 const HR_DEFAULT = {
-  coName: 'TROJAN PUB & KITCHEN', addr1: '4th Floor, Lulu Mall,', addr2: 'Kukatpally, Hyderabad - 500072,', addr3: 'Telangana, India', phone: '+91 95816 66266', email: '', gstin: '',
-  signName: '', signTitle: 'Proprietor / Authorised Signatory', weekOffPaid: true, otRate: 0, weekStart: 'Mon'
+  coName: HR_CO, cin: '', addr1: '4th Floor, Lulu Mall,', addr2: 'Kukatpally, Hyderabad - 500072,', addr3: 'Telangana, India', phone: '+91 95816 66266', email: '', gstin: '',
+  signName: '', signTitle: 'Director / Authorised Signatory', weekOffPaid: true, otRate: 0, weekStart: 'Mon'
 };
+const hrFix = h => ({ ...HR_DEFAULT, ...h, coName: HR_CO, signTitle: !h.signTitle || /proprietor/i.test(h.signTitle) ? 'Director / Authorised Signatory' : h.signTitle });
 let hrSet = { ...HR_DEFAULT }, staffDir = [], employees = [];
 const DESIGNATIONS = ['General Manager', 'Floor Manager', 'Bar Manager', 'Supervisor', 'Captain', 'Steward / Waiter', 'Bartender', 'Bar Back', 'Head Chef', 'Chef de Partie', 'Commis', 'Kitchen Helper', 'Dishwasher', 'Cashier', 'Host / Hostess', 'Security / Bouncer', 'Housekeeping', 'DJ', 'Accountant', 'Store Keeper', 'Other'];
 const DEPTS = ['Management', 'Service', 'Bar', 'Kitchen', 'Accounts', 'Security', 'Housekeeping', 'Entertainment', 'Stores'];
@@ -1243,20 +1246,19 @@ const monthName = ym => { const [y, m] = ym.split('-').map(Number); return `${MO
 const addWorkDays = (iso, n) => { let d = iso; while (n > 0){ d = addDays(d, 1); if (new Date(d + 'T00:00:00').getDay() !== 0) n--; } return d; };
 const daysIn = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 
-function letterHead(){
-  const h = hrSet;
-  return `<div style="display:flex;align-items:center;gap:18px;border-bottom:3px solid #b88a2f;padding-bottom:12px;margin-bottom:22px;">
-    <img src="trojan-logo.jpg" alt="" style="width:92px;height:92px;border-radius:10px;object-fit:cover;">
-    <div style="flex:1;"><div style="font-family:'Times New Roman',Times,Georgia,serif;font-size:27px;font-weight:700;letter-spacing:.06em;color:#1a1f2b;">${esc(h.coName)}</div>
-      <div style="font-size:12.5px;color:#444;line-height:1.5;">${esc(h.addr1)} ${esc(h.addr2)}<br>${esc(h.addr3)} · Phone: ${esc(h.phone)}${h.email ? ' · ' + esc(h.email) : ''}${h.gstin ? '<br>GSTIN: ' + esc(h.gstin) : ''}</div></div></div>`;
+function letterHead(mono){
+  const h = hrSet, ac = mono ? '#000' : '#b88a2f';
+  return `<div style="border-bottom:${mono ? 2 : 3}px solid ${ac};padding-bottom:12px;margin-bottom:22px;">
+    <div style="font-family:'Times New Roman',Times,Georgia,serif;font-size:22px;font-weight:700;letter-spacing:.02em;color:${mono ? '#000' : '#1a1f2b'};white-space:nowrap;">${esc(h.coName)}</div>
+    <div style="font-size:12.5px;color:${mono ? '#000' : '#444'};line-height:1.5;">${esc(h.addr1)} ${esc(h.addr2)} ${esc(h.addr3)}<br>Phone: ${esc(h.phone)}${h.email ? ' · ' + esc(h.email) : ''}${h.cin ? ' · CIN: ' + esc(h.cin) : ''}${h.gstin ? ' · GSTIN: ' + esc(h.gstin) : ''}</div></div>`;
 }
-function letterFoot(n, total){ return `<div style="border-top:1px solid #d9c38a;padding-top:6px;font-size:10px;color:#777;display:flex;justify-content:space-between;"><span>${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</span>${total > 1 ? `<span>Page ${n} of ${total}</span>` : ''}</div>`; }
+function letterFoot(n, total, mono){ return `<div style="border-top:1px solid ${mono ? '#000' : '#d9c38a'};padding-top:6px;font-size:10px;color:${mono ? '#000' : '#777'};display:flex;justify-content:space-between;"><span>${esc(hrSet.coName)} · ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)} · ${esc(hrSet.phone)}</span>${total > 1 ? `<span>Page ${n} of ${total}</span>` : ''}</div>`; }
 // Fixed A4 pages (794 × 1123 px at 96 dpi). Each page has the letterhead and footer; the body shrinks its text if needed so nothing spills over.
-function pages(bodies){
+function pages(bodies, mono){
   return bodies.map((b, i) => `<div class="pg" style="width:794px;height:1123px;background:#fff;color:#1a1a1a;padding:38px 52px 26px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;font-family:Helvetica,Arial,sans-serif;line-height:1.5;margin:0 auto 14px;box-shadow:0 2px 10px rgba(0,0,0,.25);">
-    ${letterHead()}<div class="pgbody" style="flex:1;overflow:hidden;font-size:13.5px;">${b}</div>${letterFoot(i + 1, bodies.length)}</div>`).join('');
+    ${letterHead(mono)}<div class="pgbody" style="flex:1;overflow:hidden;font-size:13.5px;${mono ? 'color:#000;' : ''}">${b}</div>${letterFoot(i + 1, bodies.length, mono)}</div>`).join('');
 }
-function paper(inner){ return pages([inner]); }
+function paper(inner, mono){ return pages([inner], mono); }
 function fitPages(root){
   (root || document).querySelectorAll('.pgbody').forEach(b => { let f = 13.5; b.style.fontSize = f + 'px'; while (b.scrollHeight > b.clientHeight + 1 && f > 10){ f -= 0.25; b.style.fontSize = f + 'px'; } });
 }
@@ -1410,14 +1412,14 @@ const GOLD = '#a8792a', INK = '#1a1f2b', GREY = '#5f5f5f';
 class TLetter {
   constructor(pdf, opts = {}){ this.d = pdf; this.L = 52; this.R = pdf.W - 52; this.bottom = pdf.H - 62; this.opts = opts; this.newPage(); }
   newPage(){
-    const d = this.d, h = hrSet; d.addPage();
-    d.image(this.L, 34, 62, 62);
-    d.text(this.L + 76, 58, h.coName, { font: 'T', size: 20, color: INK, cs: 1.2 });
-    d.text(this.L + 76, 75, `${h.addr1} ${h.addr2}`.trim(), { size: 9, color: GREY });
-    d.text(this.L + 76, 87, `${h.addr3}  ·  Phone: ${h.phone}${h.email ? '  ·  ' + h.email : ''}`, { size: 9, color: GREY });
-    if (h.gstin) d.text(this.L + 76, 99, `GSTIN: ${h.gstin}`, { size: 9, color: GREY });
-    d.line(this.L, 108, this.R, 108, { w: 1.6, color: GOLD });
-    this.y = 132;
+    const d = this.d, h = hrSet, mono = this.opts.mono; d.addPage();
+    let sz = 18; while (sz > 11 && pdfW(h.coName, 'T', sz) + 0.4 * String(h.coName).length > this.R - this.L) sz -= 0.5;
+    d.text(this.L, 58, h.coName, { font: 'T', size: sz, color: mono ? '#000000' : INK, cs: 0.4 });
+    d.text(this.L, 76, `${h.addr1} ${h.addr2} ${h.addr3}`.replace(/\s+/g, ' ').trim(), { size: 9, color: mono ? '#000000' : GREY });
+    const ids = [`Phone: ${h.phone}`, h.email, h.cin ? `CIN: ${h.cin}` : '', h.gstin ? `GSTIN: ${h.gstin}` : ''].filter(Boolean).join('  ·  ');
+    d.text(this.L, 89, ids, { size: 9, color: mono ? '#000000' : GREY });
+    d.line(this.L, 100, this.R, 100, { w: mono ? 1 : 1.6, color: mono ? '#000000' : GOLD });
+    this.y = 124;
   }
   ensure(h){ if (this.y + h > this.bottom){ this.newPage(); return true; } return false; }
   space(h){ this.y += h; }
@@ -1446,7 +1448,7 @@ class TLetter {
     });
     this.y += o.gap == null ? 6 : o.gap;
   }
-  heading(t, o = {}){ this.ensure(30); this.d.text(o.center ? (this.L + this.R) / 2 : this.L, this.y + (o.size || 12), t, { font: 'B', size: o.size || 12, color: INK, cs: o.cs ?? 1.5, align: o.center ? 'center' : 'left' }); this.y += (o.size || 12) + (o.gap ?? 10); }
+  heading(t, o = {}){ this.ensure(30); this.d.text(o.center ? (this.L + this.R) / 2 : this.L, this.y + (o.size || 12), t, { font: 'B', size: o.size || 12, color: this.opts.mono ? '#000000' : INK, cs: o.cs ?? 1.5, align: o.center ? 'center' : 'left' }); this.y += (o.size || 12) + (o.gap ?? 10); }
   list(items, o = {}){
     const size = o.size || 10, lead = size * 1.38, ind = 18;
     items.forEach((runs, i) => {
@@ -1465,18 +1467,20 @@ class TLetter {
     rows.forEach((row, ri) => {
       this.ensure(rh);
       const head = ri === 0 && o.head !== false, last = o.boldLast && ri === rows.length - 1;
-      if (head) this.d.rect(x0, this.y, totalW, rh, { fill: '#f3e7c9' }); else if (last) this.d.rect(x0, this.y, totalW, rh, { fill: '#faf5e8' });
+      const mono = this.opts.mono;
+      if (mono){ if (ri === 0) this.d.line(x0, this.y, x0 + totalW, this.y, { color: '#000000', w: 0.8 }); }
+      else if (head) this.d.rect(x0, this.y, totalW, rh, { fill: '#f3e7c9' }); else if (last) this.d.rect(x0, this.y, totalW, rh, { fill: '#faf5e8' });
       let x = x0;
       row.forEach((c, ci) => {
         const cell = typeof c === 'object' ? c : { t: c }, bold = head || last || cell.b, al = cols[ci].align || 'left';
         const tx = al === 'right' ? x + ws[ci] - 7 : x + 7;
-        this.d.text(tx, this.y + rh / 2 + size * 0.36, String(cell.t ?? ''), { font: bold ? 'B' : 'H', size: head ? size - 0.6 : size, color: head ? '#5a4410' : '#1a1a1a', align: al === 'right' ? 'right' : 'left' });
+        this.d.text(tx, this.y + rh / 2 + size * 0.36, String(cell.t ?? ''), { font: bold ? 'B' : 'H', size: head ? size - 0.6 : size, color: mono ? '#000000' : head ? '#5a4410' : '#1a1a1a', align: al === 'right' ? 'right' : 'left' });
         x += ws[ci];
       });
-      this.d.line(x0, this.y + rh, x0 + totalW, this.y + rh, { color: '#d8d2c4', w: 0.6 });
+      this.d.line(x0, this.y + rh, x0 + totalW, this.y + rh, { color: mono ? '#000000' : '#d8d2c4', w: mono && (head || last) ? 0.8 : 0.5 });
       this.y += rh;
     });
-    this.d.rect(x0, this.y - rh * rows.length, totalW, rh * rows.length, { stroke: '#cfc6b0', lw: 0.7 });
+    this.d.rect(x0, this.y - rh * rows.length, totalW, rh * rows.length, { stroke: this.opts.mono ? '#000000' : '#cfc6b0', lw: 0.7 });
     this.y += o.gap ?? 10;
   }
   box(runs, o = {}){
@@ -1490,15 +1494,14 @@ class TLetter {
     const n = this.d.pages.length;
     this.d.pages.forEach((ops, i) => {
       this.d.cur = ops;
-      this.d.line(this.L, this.d.H - 46, this.R, this.d.H - 46, { color: '#d9c38a', w: 0.7 });
-      this.d.text(this.L, this.d.H - 33, `${hrSet.coName}  ·  ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}  ·  ${hrSet.phone}`, { size: 7.5, color: '#888888' });
-      if (n > 1) this.d.text(this.R, this.d.H - 33, `Page ${i + 1} of ${n}`, { size: 7.5, color: '#888888', align: 'right' });
+      this.d.line(this.L, this.d.H - 46, this.R, this.d.H - 46, { color: this.opts.mono ? '#000000' : '#d9c38a', w: 0.7 });
+      const room = this.R - this.L - (n > 1 ? 60 : 0); let ft = `${hrSet.coName}  ·  ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}  ·  ${hrSet.phone}`.replace(/\s+/g, ' '), fs = 7.5;
+      while (fs > 5.5 && pdfW(ft, 'H', fs) > room) fs -= 0.25;
+      const fc = this.opts.mono ? '#000000' : '#888888';
+      this.d.text(this.L, this.d.H - 33, ft, { size: fs, color: fc });
+      if (n > 1) this.d.text(this.R, this.d.H - 33, `Page ${i + 1} of ${n}`, { size: 7.5, color: fc, align: 'right' });
     });
   }
-}
-let logoBytes = null;
-async function pdfLogo(d){
-  try { if (!logoBytes){ const r = await fetch('trojan-logo.jpg'); logoBytes = new Uint8Array(await r.arrayBuffer()); } d.setImage(logoBytes); } catch(e){ console.warn('logo', e); }
 }
 // "a <b>b</b> c" -> runs
 function runsOf(html){
@@ -1508,22 +1511,22 @@ function runsOf(html){
 const rs = n => 'Rs. ' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 
 async function offerPdfFile(o){
-  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  const d = new TPdf(); const L = new TLetter(d);
   const g = Number(o.gross) || 0, basic = Number(o.basic) || Math.round(g * 0.5), hra = Number(o.hra) || Math.round(g * 0.2), allow = Number(o.allow) || (g - basic - hra);
   const valid = o.validTill || addWorkDays(o.date || today(), 7), first = String(o.name || '').trim().split(' ')[0] || 'Candidate', co = hrSet.coName;
-  const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
+  const ref = o.ref || `LFB/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
   d.text(L.L, L.y + 9, `Ref: ${ref}`, { size: 9.5, color: GREY }); d.text(L.R, L.y + 9, `Date: ${fmtD(o.date)}`, { size: 9.5, color: GREY, align: 'right' }); L.space(24);
   L.para([{ t: 'To,' }], { gap: 0 }); L.para([{ t: o.name, b: true }], { gap: 0 });
   if (o.address) L.para(o.address, { gap: 0 }); if (o.phone) L.para('Mobile: ' + o.phone, { gap: 0 }); if (o.email) L.para('Email: ' + o.email, { gap: 0 });
   L.space(14); L.heading('OFFER LETTER', { center: true, size: 14, cs: 3, gap: 14 });
   L.para(`Dear ${first},`);
-  L.para(runsOf(`It gives us great pleasure to offer you the position of <b>${o.designation}</b> in the <b>${o.department}</b> department at <b>${co}</b>, ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.`));
+  L.para(runsOf(`It gives us great pleasure to offer you the position of <b>${o.designation}</b> in the <b>${o.department}</b> department at <b>${co}</b>, ${hrSet.addr1} ${hrSet.addr2} ${hrSet.addr3}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of our team.`));
   L.para(runsOf(`Your date of joining will be <b>${fmtD(o.joinDate)}</b>${o.reportsTo ? `, and you will report to <b>${o.reportsTo}</b>` : ''}. Your monthly gross salary will be <b>${rs(g)}</b> (Rupees ${words(g)} only), made up as follows:`));
   L.table([{ w: .5 }, { w: .25, align: 'right' }, { w: .25, align: 'right' }], [['Component', 'Monthly (Rs.)', 'Yearly (Rs.)'], ['Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN')], ['House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN')], ['Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN')], ['Gross salary', g.toLocaleString('en-IN'), (g * 12).toLocaleString('en-IN')]], { boldLast: true });
   L.para(runsOf(`Your shift will be <b>${o.shift || 'as per the roster'}</b> (about ${o.hours || 9} hours a day), with ${o.weeklyOff || 'one weekly off'}. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}You will be on probation for ${Number(o.probation) || 0} month${Number(o.probation) === 1 ? '' : 's'}.`));
   L.box(runsOf(`<b>Validity of this offer:</b> this offer is valid for <b>7 (seven) working days</b> from the date of this letter, that is, up to <b>${fmtD(valid)}</b>. If we do not receive your signed acceptance by then, the offer will be treated as <b>not accepted</b> and will stand withdrawn.`));
   L.para('Your employment will be governed by the terms and conditions that follow. Please sign the acceptance at the end and return a copy to us.');
-  L.para('We are delighted to have you with us and look forward to welcoming you to the Trojan family.');
+  L.para('We are delighted to have you with us and look forward to welcoming you to our team.');
   L.ensure(95); L.space(6); L.para('Warm regards,', { gap: 0 }); L.para(runsOf(`For <b>${co}</b>`), { gap: 0 }); L.space(34);
   d.line(L.L, L.y, L.L + 160, L.y, { color: '#555555', w: 0.6 }); L.space(4); L.para([{ t: hrSet.signName || 'Authorised Signatory', b: true }], { gap: 0 }); L.para(hrSet.signTitle, { size: 9, color: GREY });
   L.newPage();
@@ -1539,7 +1542,7 @@ async function offerPdfFile(o){
 }
 
 async function slipPdfFile(r){
-  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  const d = new TPdf(); const L = new TLetter(d, { mono: true });
   slipDraw(d, L, r, payRun.D, payMonth);
   L.footers();
   return new File([d.output()], slipName(r), { type: 'application/pdf' });
@@ -1548,7 +1551,7 @@ function slipDraw(d, L, r, D, M){                   // one payslip; D = days in 
   const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '-';
   L.heading(`PAYSLIP FOR ${monthName(M).toUpperCase()}`, { center: true, size: 13, cs: 2, gap: 16 });
   const info = [['Employee', r.name, 'Employee code', r.code], ['Designation', r.designation, 'Department', r.department || ''], ['Date of joining', fmtD(r.doj), 'Paid by', `${r.payMode || ''}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}`], ['Days in month', String(D), 'Paid days / LOP', `${r.paidDays} / ${c.lop}`]];
-  info.forEach(row => { L.ensure(18); [0, 2].forEach(k => { const x = L.L + (k ? 250 : 0); d.text(x, L.y + 10, row[k], { size: 9.5, color: GREY }); d.text(x + 95, L.y + 10, row[k + 1], { size: 9.8, font: k === 0 && row[0] === 'Employee' ? 'B' : 'H' }); }); d.line(L.L, L.y + 16, L.R, L.y + 16, { color: '#e2dccd' }); L.y += 20; });
+  info.forEach(row => { L.ensure(18); [0, 2].forEach(k => { const x = L.L + (k ? 250 : 0); d.text(x, L.y + 10, row[k], { size: 9.5, color: '#000000' }); d.text(x + 95, L.y + 10, row[k + 1], { size: 9.8, color: '#000000', font: k === 0 && row[0] === 'Employee' ? 'B' : 'H' }); }); d.line(L.L, L.y + 16, L.R, L.y + 16, { color: '#000000', w: 0.4 }); L.y += 20; });
   L.space(12);
   const half = (L.R - L.L - 14) / 2, top = L.y;
   const earn = [['Earnings', 'Rs.'], ['Basic', c.basic.toLocaleString('en-IN')], ['HRA', c.hra.toLocaleString('en-IN')], ['Other allowance', c.allow.toLocaleString('en-IN')]];
@@ -1558,10 +1561,10 @@ function slipDraw(d, L, r, D, M){                   // one payslip; D = days in 
   earn.push(['Total earnings', c.earn.toLocaleString('en-IN')]); ded.push(['Total deductions', c.ded.toLocaleString('en-IN')]);
   L.table([{ w: .68 }, { w: .32, align: 'right' }], earn, { width: half, boldLast: true, gap: 0 }); const after = L.y;
   L.y = top; L.table([{ w: .68 }, { w: .32, align: 'right' }], ded, { x: L.L + half + 14, width: half, boldLast: true, gap: 0 }); L.y = Math.max(after, L.y) + 16;
-  d.rect(L.L, L.y, L.R - L.L, 38, { fill: INK }); d.text(L.L + 14, L.y + 24, 'NET PAY', { font: 'B', size: 11, color: '#f4ecd8', cs: 2 }); d.text(L.R - 14, L.y + 25, rs(c.net), { font: 'B', size: 16, color: '#e8c66e', align: 'right' }); L.y += 50;
-  L.para(`Rupees ${words(c.net)} only`, { size: 10 });
-  if (r.remarks) L.para('Remarks: ' + r.remarks, { size: 10 });
-  L.space(16); L.para('This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.', { size: 8.5, color: '#777777' });
+  d.rect(L.L, L.y, L.R - L.L, 34, { stroke: '#000000', lw: 1.2 }); d.text(L.L + 14, L.y + 22, 'NET PAY', { font: 'B', size: 11, color: '#000000', cs: 1.5 }); d.text(L.R - 14, L.y + 23, rs(c.net), { font: 'B', size: 15, color: '#000000', align: 'right' }); L.y += 46;
+  L.para(`Rupees ${words(c.net)} only`, { size: 10, color: '#000000' });
+  if (r.remarks) L.para('Remarks: ' + r.remarks, { size: 10, color: '#000000' });
+  L.space(16); L.para('This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.', { size: 8.5, color: '#000000' });
 }
 
 // ================= HRMS (admin) =================
@@ -1696,7 +1699,7 @@ async function empSave(id){
 }
 function empCsv(){
   const cols = [['code', 'Code'], ['name', 'Name'], ['designation', 'Designation'], ['department', 'Department'], ['employmentType', 'Type'], ['doj', 'Date of joining'], ['status', 'Status'], ['dol', 'Date of leaving'], ['phone', 'Mobile'], ['whatsapp', 'WhatsApp'], ['email', 'Email'], ['gross', 'Gross'], ['basic', 'Basic'], ['hra', 'HRA'], ['allow', 'Other allowance'], ['payMode', 'Paid by'], ['bankName', 'Bank'], ['bankAc', 'Account'], ['ifsc', 'IFSC'], ['upi', 'UPI'], ['shift', 'Shift'], ['weeklyOff', 'Weekly off'], ['education', 'Education'], ['prevEmployer', 'Previous employer'], ['expYears', 'Experience (yrs)']];
-  csv([cols.map(c => c[1]), ...employees.map(e => cols.map(c => e[c[0]] ?? ''))], `trojan-staff-${today()}.csv`);
+  csv([cols.map(c => c[1]), ...employees.map(e => cols.map(c => e[c[0]] ?? ''))], `lfb-staff-${today()}.csv`);
 }
 
 // ----- attendance (admin in HRMS, manager in its own tab) -----
@@ -1824,24 +1827,24 @@ function payCsv(){
 }
 function slipHtml(r, D = payRun.D, M = payMonth){
   const c = payCalc(r, D), mask = s => s ? 'XXXX' + String(s).slice(-4) : '—';
-  const row = (a, b) => `<tr><td style="padding:6px 8px;border:1px solid #ddd;">${a}</td><td style="padding:6px 8px;border:1px solid #ddd;text-align:right;">${b}</td></tr>`;
+  const row = (a, b) => `<tr><td style="padding:6px 8px;border:1px solid #000;">${a}</td><td style="padding:6px 8px;border:1px solid #000;text-align:right;">${b}</td></tr>`;
   return paper(`<div style="text-align:center;font-weight:700;font-size:16px;letter-spacing:.06em;margin-bottom:14px;">PAYSLIP FOR ${monthName(M).toUpperCase()}</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;"><tbody>
-      <tr><td style="padding:4px 0;width:25%;color:#666">Employee</td><td style="width:25%"><b>${esc(r.name)}</b></td><td style="width:25%;color:#666">Employee code</td><td>${esc(r.code)}</td></tr>
-      <tr><td style="padding:4px 0;color:#666">Designation</td><td>${esc(r.designation)}</td><td style="color:#666">Department</td><td>${esc(r.department || '')}</td></tr>
-      <tr><td style="padding:4px 0;color:#666">Date of joining</td><td>${fmtD(r.doj)}</td><td style="color:#666">Paid by</td><td>${esc(r.payMode || '')}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}</td></tr>
-      <tr><td style="padding:4px 0;color:#666">Days in month</td><td>${D}</td><td style="color:#666">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
+      <tr><td style="padding:4px 0;width:25%;color:#000">Employee</td><td style="width:25%"><b>${esc(r.name)}</b></td><td style="width:25%;color:#000">Employee code</td><td>${esc(r.code)}</td></tr>
+      <tr><td style="padding:4px 0;color:#000">Designation</td><td>${esc(r.designation)}</td><td style="color:#000">Department</td><td>${esc(r.department || '')}</td></tr>
+      <tr><td style="padding:4px 0;color:#000">Date of joining</td><td>${fmtD(r.doj)}</td><td style="color:#000">Paid by</td><td>${esc(r.payMode || '')}${r.bankAc ? ' · A/c ' + mask(r.bankAc) : ''}</td></tr>
+      <tr><td style="padding:4px 0;color:#000">Days in month</td><td>${D}</td><td style="color:#000">Paid days / LOP</td><td>${r.paidDays} / ${c.lop}</td></tr></tbody></table>
     <div style="display:flex;gap:16px;">
-      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Earnings</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">₹</th></tr></thead>
+      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="color:#000;font-weight:700;padding:7px 8px;border:1px solid #000;text-align:left;">Earnings</th><th style="color:#000;font-weight:700;padding:7px 8px;border:1px solid #000;text-align:right;">₹</th></tr></thead>
         <tbody>${row('Basic', c.basic.toLocaleString('en-IN'))}${row('HRA', c.hra.toLocaleString('en-IN'))}${row('Other allowance', c.allow.toLocaleString('en-IN'))}${c.ot ? row(`Overtime (${r.otHrs} hrs)`, c.ot.toLocaleString('en-IN')) : ''}${c.inc ? row('Incentive / service charge', c.inc.toLocaleString('en-IN')) : ''}
         ${row('<b>Total earnings</b>', '<b>' + c.earn.toLocaleString('en-IN') + '</b>')}</tbody></table>
-      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:left;">Deductions</th><th style="background:#f5ecd6;padding:7px 8px;border:1px solid #ddd;text-align:right;">₹</th></tr></thead>
+      <table style="flex:1;border-collapse:collapse;font-size:13px;"><thead><tr><th style="color:#000;font-weight:700;padding:7px 8px;border:1px solid #000;text-align:left;">Deductions</th><th style="color:#000;font-weight:700;padding:7px 8px;border:1px solid #000;text-align:right;">₹</th></tr></thead>
         <tbody>${row('Salary advance recovery', Math.round(r.advance || 0).toLocaleString('en-IN'))}${row('Fines', Math.round(r.fine || 0).toLocaleString('en-IN'))}${row('Other deductions', Math.round(r.otherDed || 0).toLocaleString('en-IN'))}
         ${row('<b>Total deductions</b>', '<b>' + c.ded.toLocaleString('en-IN') + '</b>')}</tbody></table></div>
-    <div style="margin-top:16px;padding:12px 14px;background:#1a1f2b;color:#f4ecd8;border-radius:8px;display:flex;justify-content:space-between;align-items:center;"><span style="letter-spacing:.06em;">NET PAY</span><b style="font-size:20px;color:#e8c66e;">₹${c.net.toLocaleString('en-IN')}</b></div>
+    <div style="margin-top:16px;padding:12px 14px;border:2px solid #000;color:#000;display:flex;justify-content:space-between;align-items:center;"><span style="letter-spacing:.06em;">NET PAY</span><b style="font-size:20px;color:#000;">₹${c.net.toLocaleString('en-IN')}</b></div>
     <div style="margin-top:6px;font-size:12.5px;">Rupees ${words(c.net)} only</div>
     ${r.remarks ? `<div style="margin-top:8px;font-size:12.5px;">Remarks: ${esc(r.remarks)}</div>` : ''}
-    <div style="margin-top:24px;font-size:11px;color:#777;">This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.</div>`);
+    <div style="margin-top:24px;font-size:11px;color:#000;">This is a computer-generated payslip and does not need a signature. For any query, contact the management within 7 days.</div>`, true);
 }
 let slipCur = null;
 function slip(id){
@@ -2105,20 +2108,20 @@ function offerHtml(o){
   const valid = o.validTill || addWorkDays(o.date || today(), 7), first = String(o.name || '').trim().split(' ')[0] || 'Candidate';
   const th = 'background:#f5ecd6;padding:5px 8px;border:1px solid #ddd;', td = 'padding:5px 8px;border:1px solid #ddd;';
   const tr = (a, b, c, bold) => `<tr><td style="${td}">${bold ? '<b>' + a + '</b>' : a}</td><td style="${td}text-align:right;">${bold ? '<b>' + b + '</b>' : b}</td><td style="${td}text-align:right;">${bold ? '<b>' + c + '</b>' : c}</td></tr>`;
-  const ref = o.ref || `TP/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
+  const ref = o.ref || `LFB/HR/${(o.date || today()).slice(0, 7).replace('-', '/')}/${String(o.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'NEW'}`;
   const sign = `<div style="margin-top:22px;">Warm regards,<br>For <b>${esc(hrSet.coName)}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:.9em;color:#555">${esc(hrSet.signTitle)}</span></div>`;
   const page1 = `<div style="display:flex;justify-content:space-between;font-size:.92em;"><span>Ref: ${esc(ref)}</span><span>Date: ${fmtD(o.date)}</span></div>
     <div style="margin:12px 0 0;">To,<br><b>${esc(o.name)}</b>${o.address ? '<br>' + esc(o.address) : ''}${o.phone ? '<br>Mobile: ' + esc(o.phone) : ''}${o.email ? '<br>Email: ' + esc(o.email) : ''}</div>
     <div style="text-align:center;font-weight:700;font-size:1.25em;letter-spacing:.12em;margin:16px 0 12px;">OFFER LETTER</div>
     <p style="margin:0 0 9px;">Dear ${esc(first)},</p>
-    <p style="margin:0 0 9px;">It gives us great pleasure to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of the Trojan team.</p>
+    <p style="margin:0 0 9px;">It gives us great pleasure to offer you the position of <b>${esc(o.designation)}</b> in the <b>${esc(o.department)}</b> department at <b>${esc(hrSet.coName)}</b>, ${esc(hrSet.addr1)} ${esc(hrSet.addr2)} ${esc(hrSet.addr3)}. We enjoyed getting to know you, and we are confident that your skills and enthusiasm will make you a valuable member of our team.</p>
     <p style="margin:0 0 9px;">Your date of joining will be <b>${fmtD(o.joinDate)}</b>${o.reportsTo ? `, and you will report to <b>${esc(o.reportsTo)}</b>` : ''}. Your monthly gross salary will be <b>₹${g.toLocaleString('en-IN')}</b> (Rupees ${words(g)} only), made up as follows:</p>
     <table style="width:100%;border-collapse:collapse;font-size:.95em;margin:4px 0 10px;"><thead><tr><th style="${th}text-align:left;">Component</th><th style="${th}text-align:right;">Monthly ₹</th><th style="${th}text-align:right;">Yearly ₹</th></tr></thead><tbody>
       ${tr('Basic', basic.toLocaleString('en-IN'), (basic * 12).toLocaleString('en-IN'))}${tr('House rent allowance', hra.toLocaleString('en-IN'), (hra * 12).toLocaleString('en-IN'))}${tr('Other allowance', allow.toLocaleString('en-IN'), (allow * 12).toLocaleString('en-IN'))}${tr('Gross salary', g.toLocaleString('en-IN'), (g * 12).toLocaleString('en-IN'), true)}</tbody></table>
     <p style="margin:0 0 9px;">Your shift will be <b>${esc(o.shift || 'as per the roster')}</b> (about ${esc(o.hours || 9)} hours a day), with ${esc(o.weeklyOff || 'one weekly off')}. ${o.food === 'Yes' ? 'Meals will be provided during your shift. ' : ''}${o.accommodation === 'Yes' ? 'Shared staff accommodation will be provided as per company policy. ' : ''}You will be on probation for ${Number(o.probation) || 0} month${Number(o.probation) === 1 ? '' : 's'}.</p>
     <div style="border:1px solid #b88a2f;background:#fbf6ea;border-radius:6px;padding:9px 12px;margin:10px 0;"><b>Validity of this offer:</b> this offer is valid for <b>7 (seven) working days</b> from the date of this letter, that is, up to <b>${fmtD(valid)}</b>. If we do not receive your signed acceptance by then, the offer will be treated as <b>not accepted</b> and will stand withdrawn.</div>
     <p style="margin:0 0 9px;">Your employment will be governed by the terms and conditions on the next page. Please sign the acceptance at the end and return a copy to us.</p>
-    <p style="margin:0;">We are delighted to have you with us and look forward to welcoming you to the Trojan family.</p>${sign}`;
+    <p style="margin:0;">We are delighted to have you with us and look forward to welcoming you to our team.</p>${sign}`;
   const page2 = `<div style="font-weight:700;font-size:1.1em;letter-spacing:.06em;margin:0 0 8px;">TERMS AND CONDITIONS OF EMPLOYMENT</div>
     <ol style="padding-left:28px;margin:0;">${offerTerms(o).map(t => `<li style="margin-bottom:5px;">${t}</li>`).join('')}</ol>
     <div style="margin-top:14px;border-top:1px dashed #999;padding-top:10px;"><b>ACCEPTANCE</b><br>I have read and understood this offer letter and the terms and conditions above, and I accept them. I will join on ${fmtD(o.joinDate)}.
@@ -2171,7 +2174,7 @@ function joinData(){
   const e = employees.find(x => x.id === joinCur.empId) || {}, o = joinCur;
   const g = Number(e.gross) || 0, basic = Number(e.basic) || Math.round(g * 0.5), hra = Number(e.hra) || Math.round(g * 0.2), allow = Number(e.allow) || (g - basic - hra);
   const doj = o.doj || e.doj, pm = Number(o.probation ?? e.probation ?? 0);
-  const ref = o.ref || `TP/HR/JL/${(o.date || today()).slice(0, 7).replace('-', '/')}/${e.code || ''}`;
+  const ref = o.ref || `LFB/HR/JL/${(o.date || today()).slice(0, 7).replace('-', '/')}/${e.code || ''}`;
   const have = [...new Set(joinDocs.map(d => d.type))], pending = JOIN_NEED.filter(t => !have.includes(t));
   return { e, o, g, basic, hra, allow, doj, pm, probEnd: pm ? addDays(addMonths(doj, pm), -1) : '', ref, have, pending, first: String(e.name || '').trim().split(' ')[0] || 'Colleague' };
 }
@@ -2191,14 +2194,14 @@ function joinHtml(){
     <p style="margin:0 0 8px;"><b>Documents received:</b> ${J.have.length ? J.have.map(esc).join(', ') : 'none yet'}.${J.pending.length ? ` <b>Please submit:</b> ${J.pending.map(esc).join(', ')} within 7 days.` : ''}</p>
     ${o.issued ? `<p style="margin:0 0 8px;"><b>Issued to you on joining:</b> ${esc(o.issued)}. These remain company property and must be returned when you leave.</p>` : ''}
     <p style="margin:0 0 8px;">Your employment is governed by the terms and conditions of your offer letter and the company’s policies, as amended from time to time. Salary is paid monthly for the days worked.${o.extra ? ' ' + esc(o.extra) : ''}</p>
-    <p style="margin:0;">We wish you a successful career with the Trojan family.</p>
+    <p style="margin:0;">We wish you a successful career with us.</p>
     <div style="display:flex;justify-content:space-between;margin-top:22px;"><div>Warm regards,<br>For <b>${co}</b><br><br><br>______________________<br>${esc(hrSet.signName || 'Authorised Signatory')}<br><span style="font-size:.9em;color:#555">${esc(hrSet.signTitle)}</span></div>
       <div style="text-align:right;">Received and acknowledged<br><br><br><br>______________________<br>${esc(e.name)}<br><span style="font-size:.9em;color:#555">Date:</span></div></div>`;
   return pages([body]);
 }
 async function joinPdfFile(){
   const J = joinData(), e = J.e, o = J.o, co = hrSet.coName;
-  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  const d = new TPdf(); const L = new TLetter(d);
   d.text(L.L, L.y + 9, `Ref: ${J.ref}`, { size: 9.5, color: GREY }); d.text(L.R, L.y + 9, `Date: ${fmtD(o.date)}`, { size: 9.5, color: GREY, align: 'right' }); L.space(22);
   L.para('To,', { gap: 0 }); L.para([{ t: e.name, b: true }, { t: ` (${e.code})` }], { gap: 0 }); if (e.address) L.para(e.address, { gap: 0 });
   L.space(10); L.heading('JOINING LETTER', { center: true, size: 14, cs: 3, gap: 12 });
@@ -2212,7 +2215,7 @@ async function joinPdfFile(){
   L.para(runsOf(`<b>Documents received:</b> ${J.have.length ? J.have.join(', ') : 'none yet'}.${J.pending.length ? ` <b>Please submit:</b> ${J.pending.join(', ')} within 7 days.` : ''}`), { size: 10 });
   if (o.issued) L.para(runsOf(`<b>Issued to you on joining:</b> ${o.issued}. These remain company property and must be returned when you leave.`), { size: 10 });
   L.para(`Your employment is governed by the terms and conditions of your offer letter and the company's policies, as amended from time to time. Salary is paid monthly for the days worked.${o.extra ? ' ' + o.extra : ''}`, { size: 10 });
-  L.para('We wish you a successful career with the Trojan family.', { size: 10 });
+  L.para('We wish you a successful career with us.', { size: 10 });
   L.ensure(92); L.space(4); const y = L.y;
   d.text(L.L, y + 10, 'Warm regards,', { size: 10 }); d.text(L.L, y + 24, `For ${co}`, { font: 'B', size: 10 });
   d.line(L.L, y + 62, L.L + 160, y + 62, { color: '#555555' }); d.text(L.L, y + 75, hrSet.signName || 'Authorised Signatory', { font: 'B', size: 10 }); d.text(L.L, y + 87, hrSet.signTitle, { size: 8.5, color: GREY });
@@ -2392,7 +2395,7 @@ function bkSlip(ym){
   showPages('bkSlipPages', slipHtml(r, bkSlipCur.D, bkSlipCur.M));
 }
 async function bkSlipsFile(list, name){
-  const d = new TPdf(); await pdfLogo(d); const L = new TLetter(d);
+  const d = new TPdf(); const L = new TLetter(d, { mono: true });
   list.forEach((x, i) => { if (i) L.newPage(); slipDraw(d, L, x.r, x.D, x.M); });
   L.footers();
   return new File([d.output()], name, { type: 'application/pdf' });
@@ -2409,8 +2412,8 @@ function bkAllPrint(){ printHtml(bkAll().map(x => slipHtml(x.r, x.D, x.M)).join(
 
 function hrSettings(){
   const h = hrSet, f = (k, l, t = 'text') => `<div class="field"><label>${l}</label><input id="h_${k}" type="${t}" value="${esc(h[k] ?? '')}"></div>`;
-  $('hrBody').innerHTML = `<div class="card"><h3>Letterhead</h3><div class="small muted" style="margin-bottom:10px;">Used on offer letters, payslips and other staff letters.</div>
-    <div class="row">${f('coName', 'Business name')}${f('phone', 'Phone')}${f('email', 'Email')}${f('gstin', 'GSTIN')}</div>
+  $('hrBody').innerHTML = `<div class="card"><h3>Letterhead</h3><div class="small muted" style="margin-bottom:10px;">Used on offer letters, joining letters, payslips and other staff letters. All HRMS documents are issued by ${esc(HR_CO)}; enter the company's address below.</div>
+    <div class="row"><div class="field"><label>Company name (fixed)</label><input value="${esc(HR_CO)}" readonly></div>${f('cin', 'CIN')}${f('phone', 'Phone')}${f('email', 'Email')}${f('gstin', 'GSTIN')}</div>
     <div class="row">${f('addr1', 'Address line 1')}${f('addr2', 'Address line 2')}${f('addr3', 'Address line 3')}</div>
     <div class="row">${f('signName', 'Signatory name')}${f('signTitle', 'Signatory title')}</div>
     <h3 style="margin-top:8px;">Payroll</h3>
@@ -2421,9 +2424,9 @@ function hrSettings(){
 }
 async function hrSave(){
   const g = k => $('h_' + k).value.trim(), data = {};
-  ['coName', 'phone', 'email', 'gstin', 'addr1', 'addr2', 'addr3', 'signName', 'signTitle'].forEach(k => data[k] = g(k));
+  ['cin', 'phone', 'email', 'gstin', 'addr1', 'addr2', 'addr3', 'signName', 'signTitle'].forEach(k => data[k] = g(k)); data.coName = HR_CO;
   data.weekOffPaid = g('weekOffPaid') === '1'; data.otRate = Number(g('otRate')) || 0; data.weekStart = g('weekStart') === 'Sun' ? 'Sun' : 'Mon';
-  try { await setDoc(doc(db, 'pubSettings', 'hr'), data); hrSet = { ...HR_DEFAULT, ...data }; hrSettings(); }
+  try { await setDoc(doc(db, 'pubSettings', 'hr'), data); hrSet = hrFix(data); hrSettings(); }
   catch(e){ $('hErr').textContent = 'Could not save.'; }
 }
 
