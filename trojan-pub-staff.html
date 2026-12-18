@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0d121b">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120f18">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -12,58 +12,59 @@
 <meta name="application-name" content="Trojan Staff">
 <title>Trojan Pub — Staff</title>
 <link rel="manifest" href="trojan-staff-manifest.json">
-<link rel="icon" type="image/png" sizes="192x192" href="trojan-icon-192.png">
-<link rel="apple-touch-icon" href="trojan-icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="trojan-staff-icon-192.png">
+<link rel="apple-touch-icon" href="trojan-staff-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0d121b;--card:#161d29;--card2:#1d2533;--line:#2b3546;--text:#f4ecd8;--muted:#a39a85;--amber:#d4a845;--red:#c0392b;--green:#3ecf8e;--blue:#5aa9ff}
+:root{--bg:#120f18;--card:#1b1724;--card2:#241f30;--line:#352e45;--text:#f5f0fa;--muted:#a99fbb;--amber:#ff6fb5;--red:#e5484d;--green:#3ecf8e;--blue:#4a9cff;--violet:#9b6bff;--orange:#ff8f45;--grad:linear-gradient(120deg,#3b8df5 0%,#8f5cf7 35%,#e23fd0 68%,#ff8a3d 100%)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,Arial,sans-serif;font-size:15px;line-height:1.45}
 h1,h2,h3{font-family:Oswald,Impact,sans-serif;letter-spacing:.04em;text-transform:uppercase;margin:0 0 10px}
 h3{font-size:18px}
 .hidden{display:none!important}
 button,input,select,textarea{font:inherit;color:inherit}
-input,select,textarea{width:100%;background:#0b1018;border:1px solid var(--line);border-radius:8px;padding:9px 11px;outline:none}
+input,select,textarea{width:100%;background:#100d16;border:1px solid var(--line);border-radius:8px;padding:9px 11px;outline:none}
 input:focus,select:focus,textarea:focus{border-color:var(--amber)}
 label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px;letter-spacing:.04em;text-transform:uppercase}
 .field{margin-bottom:12px}
 .field.need input,.field.need select{border-color:#e5484d;box-shadow:0 0 0 2px rgba(229,72,77,.22)}.field.need label{color:#ff8a80}.field.need label::after{content:' · needed';text-transform:none;letter-spacing:0}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.btn{background:linear-gradient(180deg,#e8c66e,#b88a2f);color:#111;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;letter-spacing:.03em}
+.btn{background:var(--grad);color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.25);border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;letter-spacing:.03em}
 .btn:hover{filter:brightness(1.08)}.btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.sec{background:transparent;color:var(--text);border:1px solid var(--line)}
 .btn.red{background:var(--red);color:#fff}.btn.sm{padding:5px 10px;font-size:13px}.btn.block{width:100%}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
 .muted{color:var(--muted)}.small{font-size:12.5px}.err{color:#ff8a93;font-size:13px;min-height:18px;margin-top:6px}.ok{color:var(--green)}
-.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;background:#263043}
-.b-admin{background:#3a2f12;color:#f0cf7a}.b-manager{background:#1d3550;color:#8cc4ff}.b-supervisor{background:#3a2a4a;color:#d2b0ff}.b-cashier{background:#2a3f1f;color:#a8e68c}
-.b-ok{background:#16362a;color:var(--green)}.b-bad{background:#4a1d22;color:#ff9aa3}.b-warn{background:#4a3a14;color:var(--amber)}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;background:#2d2640}
+.b-admin{background:#3d1a3c;color:#ff9ed4}.b-manager{background:#17305a;color:#8cc4ff}.b-supervisor{background:#3a2a4a;color:#d2b0ff}.b-cashier{background:#2a3f1f;color:#a8e68c}
+.b-ok{background:#16362a;color:var(--green)}.b-bad{background:#4a1d22;color:#ff9aa3}.b-warn{background:#4a2914;color:#ffb27a}
 /* login */
-#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(900px 500px at 50% -10%,rgba(212,168,69,.22) 0,transparent 60%),var(--bg)}
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(700px 420px at 15% -10%,rgba(59,141,245,.22) 0,transparent 60%),radial-gradient(700px 420px at 90% 0%,rgba(226,63,208,.2) 0,transparent 60%),var(--bg)}
 .login-box{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px}
 .roles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
 .rolebtn{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 6px;cursor:pointer;text-align:center;font-family:Oswald,sans-serif;letter-spacing:.08em;text-transform:uppercase;font-size:13px}
-.rolebtn.on{border-color:var(--amber);background:#2b2414;color:var(--amber)}
+.rolebtn.on{border-color:var(--amber);background:#2a1730;color:var(--amber)}
 .roleinfo{font-size:12.5px;color:var(--muted);min-height:36px;margin:-4px 0 12px}
 .logo-big{display:block;margin:0 auto 10px;width:100%;max-width:170px;height:auto;border-radius:14px}.logo-ico{width:32px;height:32px;border-radius:7px;vertical-align:middle;margin-right:8px}
 .brand{font-family:Oswald,sans-serif;font-weight:700;letter-spacing:.14em;font-size:28px;text-transform:uppercase}
-.brand b{color:#f0cf7a}
+.brand b{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 /* app shell */
-header.top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:#0f1520;position:sticky;top:0;z-index:20}
+header.top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:#16121e;position:sticky;top:0;z-index:20}
 header.top .who{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13px}
-nav.tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line);background:#0f1520;position:sticky;top:53px;z-index:19}
+nav.tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line);background:#16121e;position:sticky;top:53px;z-index:19}
 nav.tabs button{background:none;border:0;color:var(--muted);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;white-space:nowrap;font-family:Oswald,sans-serif;letter-spacing:.06em;text-transform:uppercase;font-size:14px}
-nav.tabs button.on{background:var(--amber);color:#111}
+nav.tabs button.on{background:var(--grad);color:#fff}
 main{padding:16px;max-width:1300px;margin:0 auto}
-@media (max-width:600px){header.top{flex-wrap:wrap;row-gap:6px}header.top .who{margin-left:0;width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}nav.tabs{top:96px}}
+@media (max-width:600px){header.top{flex-wrap:wrap;row-gap:6px}header.top .who{margin-left:0;width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .stat small{color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11.5px}
 .stat strong{display:block;font-family:Oswald,sans-serif;font-size:26px;margin-top:2px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;padding:8px;border-bottom:1px solid var(--line)}
-td{padding:9px 8px;border-bottom:1px solid #212a39;vertical-align:middle}
+td{padding:9px 8px;border-bottom:1px solid #2a2438;vertical-align:middle}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .scroll{overflow-x:auto}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px}.toolbar .field{margin:0;min-width:140px}
@@ -71,13 +72,13 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .pos{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .chip{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:5px 13px;cursor:pointer;font-size:13px;font-weight:600}
-.chip.on{background:var(--amber);color:#111;border-color:var(--amber)}
+.chip.on{background:var(--grad);color:#fff;border-color:transparent}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .prod{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px;cursor:pointer;text-align:left;min-height:84px;display:flex;flex-direction:column;justify-content:space-between}
 .prod:hover{border-color:var(--amber)}.prod.out{opacity:.4;cursor:not-allowed}
 .prod b{font-size:14px}.prod span{font-size:12px;color:var(--muted)}
 .cart{position:sticky;top:112px}
-.cl{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #212a39}
+.cl{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #2a2438}
 .qty{display:inline-flex;align-items:center;gap:6px}.qty button{width:26px;height:26px;border-radius:6px;border:1px solid var(--line);background:var(--card2);cursor:pointer}
 .tot{display:flex;justify-content:space-between;padding:3px 0}.tot.g{font-family:Oswald,sans-serif;font-size:24px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px;color:var(--amber)}
 /* modal */
@@ -89,7 +90,34 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .receipt h4{margin:0;text-align:center;font-size:18px;letter-spacing:.12em}.receipt .c{text-align:center}.receipt hr{border:0;border-top:1px dashed #555;margin:7px 0}
 .receipt table{font-size:12px}.receipt td,.receipt th{border:0;padding:2px 0;color:#111}.receipt th{font-size:11px}
 .receipt .r{display:flex;justify-content:space-between}
-@media(max-width:860px){.pos{grid-template-columns:1fr}.cart{position:static}nav.tabs{top:53px}}
+@media(max-width:860px){.pos{grid-template-columns:1fr}.cart{position:static}}
+/* ---- installed app & phones ---- */
+header.top{padding-top:calc(10px + env(safe-area-inset-top));padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(16px + env(safe-area-inset-right))}
+#login{padding-top:calc(20px + env(safe-area-inset-top));padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+main{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.modal{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.card{min-width:0;overflow-x:auto}                       /* a wide table scrolls inside its card instead of pushing the page sideways */
+#whoName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+@media (max-width:600px){
+  html,body{font-size:14px;overflow-x:hidden}
+  header.top{position:static;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;gap:6px}
+  input,select,textarea{font-size:16px}       /* iPhone zooms the page when a box under 16px is tapped */
+  header.top .brand{font-size:17px!important}
+  header.top .who{gap:5px;font-size:12px}
+  header.top .who .btn.sm{padding:5px 8px;font-size:12px}
+  nav.tabs{position:sticky;top:0;flex-wrap:wrap;overflow:visible;gap:4px;padding:6px 8px}
+  nav.tabs button{padding:6px 9px;font-size:12.5px;letter-spacing:.04em}
+  main{padding:10px}
+  .card{padding:12px;border-radius:10px;margin-bottom:12px}
+  h3{font-size:16px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .stat{padding:10px}.stat strong{font-size:21px}
+  table{font-size:13px}th{padding:6px 5px}td{padding:7px 5px}
+  .toolbar .field{min-width:0;flex:1 1 140px}
+  .modal{padding:10px 6px}.modal .box{padding:14px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+}
+@media (max-width:480px){ .row{grid-template-columns:1fr;gap:0 12px} }
 @media print{body *{visibility:hidden}#printArea,#printArea *{visibility:visible}#printArea{position:absolute;left:0;top:0;width:100%}.receipt{width:80mm;padding:0}@page{margin:6mm}}
 </style>
 </head>
@@ -97,7 +125,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <section id="login">
   <form class="login-box" onsubmit="return RD.login(event)">
-    <img class="logo-big" src="trojan-logo.jpg" alt="Trojan Pub">
+    <img class="logo-big" src="trojan-staff-logo.png" alt="Trojan Pub">
     <div class="muted small" style="margin-bottom:22px;">Staff portal · Lulu Mall, Kukatpally</div>
     <div class="field"><label for="lgEmail">Username or email</label><input id="lgEmail" type="text" autocapitalize="none" autocomplete="username" required></div>
     <div class="field"><label for="lgPass">Password</label><input id="lgPass" type="password" autocomplete="current-password" required></div>
@@ -111,7 +139,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <button type="button" class="btn sec block install-btn hidden" style="margin-top:14px" onclick="tpInstall()">&#8681; Install app on this device</button>
   </form>
   <form class="login-box hidden" id="setupBox" onsubmit="return RD.setup(event)">
-    <img class="logo-big" src="trojan-logo.jpg" alt="Trojan Pub">
+    <img class="logo-big" src="trojan-staff-logo.png" alt="Trojan Pub">
     <div class="muted small" style="margin-bottom:16px;">First-time setup · create the Trojan Pub admin</div>
     <div class="field"><label for="suName">Your name</label><input id="suName" maxlength="40" required></div>
     <div class="field"><label for="suUser">Username or email</label><input id="suUser" type="text" autocapitalize="none" required placeholder="e.g. trojanadmin"></div>
@@ -126,7 +154,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <div id="app" class="hidden">
   <header class="top">
-    <div class="brand" style="font-size:20px;display:flex;align-items:center;"><img class="logo-ico" src="trojan-icon-192.png" alt=""><span>Trojan <b>Pub</b></span></div>
+    <div class="brand" style="font-size:20px;display:flex;align-items:center;"><img class="logo-ico" src="trojan-staff-icon-192.png" alt=""><span>Trojan <b>Pub</b></span></div>
     <div class="who"><span id="whoName"></span><span class="badge" id="whoRole"></span><button class="btn sec sm install-btn hidden" onclick="tpInstall()">Install app</button><button class="btn sec sm" onclick="RD.myPassForm()">Change password</button><button class="btn sec sm" onclick="RD.logout()">Sign out</button></div>
   </header>
   <nav class="tabs" id="tabs"></nav>
@@ -338,6 +366,7 @@ function normItem(d){
   return { name: '', brand: '', category: 'Beer', kind: UNIT_CATS.includes(d.category) ? 'unit' : 'spirit', volumeMl: 750, pegs: [], bottlePrice: 0, price: 0, cost: 0, stock: 0, lowAt: 0, taxPct: 0, track: true, active: true, ...d };
 }
 function tab(t){
+  if (curTab !== t && window.scrollY > 120) window.scrollTo(0, 0);       // a new tab starts at the top (long pages on phones)
   curTab = t;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + t));
@@ -1139,7 +1168,7 @@ function icdcPaint(){
   const tb = Number(icdc.totalBottles); if (chk && tb){ chk.innerHTML += `<br>${c.qty === tb ? `<span class="ok">✓ Bottles add up to the invoice total (${tb}).</span>` : `<span style="color:var(--amber)">Bottles in the table: ${c.qty}. The invoice total says ${tb}. Check the quantities.</span>`}`; }
   icdc.rows.forEach((r, i) => { const tr = $('ir' + i); if (!tr) return; const a = Number(r.actual), q = Number(r.qty);
     const bad = !r.itemId || (r.itemId === '__new' && !String(r.newName || '').trim()) || !(q > 0) || !(a > 0) || (!r.ok && !r.edited) || (r.caseRate && !r.edited && Math.abs(a - r2(r.caseRate * q / (r.pack || 12))) > 0.06);
-    tr.style.background = bad ? 'rgba(212,168,69,.10)' : ''; });
+    tr.style.background = bad ? 'rgba(255,111,181,.10)' : ''; });
   const s = $('icSave'); if (s) s.textContent = `Add ${icdc.rows.length} item${icdc.rows.length === 1 ? '' : 's'} to stock`;
 }
 function icdcDraw(){
@@ -1285,7 +1314,7 @@ function showPages(hostId, html){
   h.innerHTML = `<div class="pgwrap" style="overflow:auto;background:#d9d5cc;padding:14px;border-radius:8px;max-height:75vh;"><div class="pgscale" style="transform-origin:top left;">${html}</div></div>`;
   fitPages(h);
   const wrap = h.querySelector('.pgwrap'), sc = h.querySelector('.pgscale'), avail = wrap.clientWidth - 28;
-  if (avail < 794){ const k = avail / 794; sc.style.transform = `scale(${k})`; sc.style.height = (sc.scrollHeight * k) + 'px'; sc.style.width = '794px'; }
+  if (avail < 794){ const k = avail / 794; sc.style.transform = `scale(${k})`; sc.style.height = (sc.scrollHeight * k) + 'px'; sc.style.width = '794px'; wrap.style.overflowX = 'hidden'; }
 }
 function words(n){                                    // Indian number to words (rupees)
   n = Math.round(Number(n) || 0); if (!n) return 'Zero';
@@ -2515,9 +2544,9 @@ function dcDraw(){
       <div class="field"><button class="btn sec block" ${dis} onclick="RD.dcRead()">Upload &amp; read</button></div></div>
     <div class="small" id="dcMsg">${dc.mode === 'petpooja' ? '<span class="muted">Petpooja reading reads the common totals (sale, cash, card, UPI, discount, tax). It will be tuned to your Petpooja bill once a sample is shared.</span>' : ''}</div>
     <div class="scroll" style="margin-top:10px;"><table style="max-width:620px;"><tbody>
-    ${DC_FIELDS.map(([k, l]) => k === 'h' ? `<tr><td colspan="2" style="background:#2b2414;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">${l.toUpperCase()}</td></tr>`
+    ${DC_FIELDS.map(([k, l]) => k === 'h' ? `<tr><td colspan="2" style="background:#2a1730;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">${l.toUpperCase()}</td></tr>`
       : `<tr><td>${l}${A.auto[k] != null ? ' <span class="small muted">(auto)</span>' : ''}</td><td class="num"><input type="number" step="any" style="text-align:right;max-width:180px" ${dis} value="${dc[k] ?? ''}" placeholder="${A.auto[k] != null ? A.auto[k] : ''}" oninput="RD.dcF('${k}',this.value)"></td></tr>`).join('')}
-      <tr><td colspan="2" style="background:#2b2414;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">MONTH TO DATE</td></tr>
+      <tr><td colspan="2" style="background:#2a1730;color:var(--amber);font-weight:700;text-align:center;letter-spacing:.06em;">MONTH TO DATE</td></tr>
       <tr><td>Trojan MTD gross sale</td><td class="num" id="dcMg">${inr(A.mtdGross)}</td></tr><tr><td>Trojan MTD net sale</td><td class="num" id="dcMn">${inr(A.mtdNet)}</td></tr><tr><td>Average per day</td><td class="num" id="dcAv" style="color:#ff8a93">${inr(A.avg)}</td></tr>
     </tbody></table></div>
     <div class="small" id="dcCheck" style="margin:8px 0;"></div>
