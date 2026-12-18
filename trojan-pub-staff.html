@@ -127,7 +127,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 <div id="app" class="hidden">
   <header class="top">
     <div class="brand" style="font-size:20px;display:flex;align-items:center;"><img class="logo-ico" src="trojan-icon-192.png" alt=""><span>Trojan <b>Pub</b></span></div>
-    <div class="who"><span id="whoName"></span><span class="badge" id="whoRole"></span><button class="btn sec sm install-btn hidden" onclick="tpInstall()">Install app</button><button class="btn sec sm" onclick="RD.logout()">Sign out</button></div>
+    <div class="who"><span id="whoName"></span><span class="badge" id="whoRole"></span><button class="btn sec sm install-btn hidden" onclick="tpInstall()">Install app</button><button class="btn sec sm" onclick="RD.myPassForm()">Change password</button><button class="btn sec sm" onclick="RD.logout()">Sign out</button></div>
   </header>
   <nav class="tabs" id="tabs"></nav>
   <main>
@@ -151,9 +151,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction }
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, runTransaction, writeBatch }
   from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail }
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider }
   from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 const firebaseConfig = {
@@ -210,6 +210,17 @@ function csv(rows, name){
 const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Staff attendance: today only. Earlier days are view-only (only the admin can change them).', supervisor: 'Stock: inventory, stock in (invoice upload), adjustments and new items.', cashier: 'Billing with discounts, bills, and the day-close report.' };
 let pickedRole = null;
 const toEmail = v => { v = String(v).trim().toLowerCase(); return v.includes('@') ? v : v.replace(/[^a-z0-9._-]/g, '') + '@rebelden.staff'; };   // a short username becomes a login id
+// What a person types to sign in (username or email) → the key of their entry in pubLogins.
+const loginKey = v => { v = String(v).trim().toLowerCase(); return v.includes('@') ? v : v.replace(/[^a-z0-9._-]/g, ''); };
+// After an admin password reset the login is re-issued under a new Firebase account; pubLogins/<key> points to it.
+async function loginEmail(v){
+  const key = loginKey(v);
+  if (key) try { const s = await getDoc(doc(db, 'pubLogins', key)); if (s.exists() && s.data().email) return s.data().email; } catch(e){ /* rule not added yet: use the normal address */ }
+  return toEmail(v);
+}
+const loginName = u => u.login || (String(u.email || '').endsWith('@rebelden.staff') ? String(u.email).split('@')[0] : u.email || '');
+const PASS_ATTRS = 'type="text" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false"';   // phones must not capitalise or correct a password being set
+function passProblem(p){ return p.length < 8 ? 'Password must be at least 8 characters.' : /^\s|\s$/.test(p) ? 'The password cannot start or end with a space.' : ''; }
 function pickRole(r){
   pickedRole = r || null;
   $('roleInfo').textContent = r ? ROLE_INFO[r] : ''; $('lgErr').textContent = '';
@@ -220,8 +231,15 @@ async function login(e){
   pickedRole = $('lgRole').value || null;
   if (!pickedRole){ err.textContent = 'Please select your role.'; return false; }
   btn.disabled = true;
-  try{ await signInWithEmailAndPassword(auth, toEmail($('lgEmail').value), $('lgPass').value); }
-  catch(x){ err.textContent = 'Wrong email or password.'; }
+  try{ await signInWithEmailAndPassword(auth, await loginEmail($('lgEmail').value), $('lgPass').value); }
+  catch(x){
+    console.error('sign-in failed', x); const c = String(x.code || '');
+    err.textContent = /invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c) ? 'Wrong username or password. Passwords are case-sensitive (capital and small letters must match). If it still fails, ask the admin to reset your password.'
+      : c.includes('too-many-requests') ? 'Too many wrong tries. Wait a few minutes, or ask the admin to reset your password.'
+      : c.includes('user-disabled') ? 'This login has been blocked in Firebase. Please ask the admin.'
+      : c.includes('network') ? 'No internet connection. Please try again.'
+      : `Could not sign in (${c || 'unknown error'}).`;
+  }
   finally { btn.disabled = false; }
   return false;
 }
@@ -229,7 +247,7 @@ async function forgot(e){
   e.preventDefault();
   const err = $('lgErr'), typed = $('lgEmail').value.trim().toLowerCase(), email = typed;
   if (!typed){ err.style.color = ''; err.textContent = 'Type your email address in the box above first, then click Forgot password.'; return false; }
-  if (typed && !typed.includes('@')){ err.style.color = ''; err.textContent = 'Username logins have no email. Ask the admin to set a new password for you.'; return false; }
+  if (typed && !typed.includes('@')){ err.style.color = ''; err.textContent = 'Username logins have no email. Ask the admin to reset your password (Users → Reset password).'; return false; }
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ err.style.color = ''; err.textContent = 'Enter a valid email address first.'; return false; }
   $('lgEmail').value = email; err.style.color = ''; err.textContent = 'Sending…';
   try{ await sendPasswordResetEmail(auth, email); }
@@ -293,7 +311,7 @@ onAuthStateChanged(auth, async u => {
       await signOut(auth); return;
     }
     if (!data || !data.active || !TABS[data.role]){
-      $('lgErr').textContent = data && !data.active ? 'This account has been switched off. Please ask the admin.' : 'This account has no access to Trojan Pub. Please ask the admin.';
+      $('lgErr').textContent = data && data.replacedBy ? 'This password was reset by the admin. Sign in with the new password.' : data && !data.active ? 'This account has been switched off. Please ask the admin.' : 'This account has no access to Trojan Pub. Please ask the admin.';
       await signOut(auth); return;
     }
     me = { uid: u.uid, ...data };
@@ -2826,28 +2844,97 @@ let userMsg = '';
 function rUsers(){
   $('v-users').innerHTML = `<div class="card"><h3>Add staff login</h3><div class="row">
     <div class="field"><label>Name *</label><input id="uName" maxlength="40"></div><div class="field"><label>Username or email *</label><input id="uEmail" type="text" autocapitalize="none" placeholder="e.g. bar1 or name@mail.com"></div>
-    <div class="field"><label>Password * (min 8)</label><input id="uPass" type="text" autocomplete="new-password"></div>
+    <div class="field"><label>Password * (min 8, case-sensitive)</label><input id="uPass" ${PASS_ATTRS}></div>
     <div class="field"><label>Role *</label><select id="uRole"><option value="cashier">Cashier (billing, bills, day close)</option><option value="supervisor">Supervisor (stock in, inventory)</option><option value="manager">Manager (staff attendance)</option><option value="admin">Admin (everything)</option></select></div></div>
     <div class="err" id="uErr" role="alert">${userMsg}</div><button class="btn" id="uBtn" onclick="RD.addUser()">Create login</button></div>
-    <div class="card scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
-    ${users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select onchange="RD.userRole('${u.uid}',this.value)" ${u.uid === me.uid ? 'disabled' : ''}>${ROLES.map(r => `<option value="${r}" ${normRole(u.role) === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select></td>
-      <td>${u.active ? '<span class="badge b-ok">Active</span>' : '<span class="badge b-bad">Off</span>'}</td><td>${u.uid === me.uid ? '' : `<button class="btn sec sm" onclick="RD.userActive('${u.uid}',${!u.active})">${u.active ? 'Switch off' : 'Switch on'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
+    <div class="card scroll"><table><thead><tr><th>Name</th><th>Username / email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+    ${users.filter(u => !u.replacedBy).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(u => `<tr><td>${esc(u.name)}</td><td>${esc(loginName(u))}</td><td><select onchange="RD.userRole('${u.uid}',this.value)" ${u.uid === me.uid ? 'disabled' : ''}>${ROLES.map(r => `<option value="${r}" ${normRole(u.role) === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select></td>
+      <td>${u.active ? '<span class="badge b-ok">Active</span>' : '<span class="badge b-bad">Off</span>'}</td><td style="white-space:nowrap">${u.uid === me.uid ? '<span class="small muted">You · use “Change password” at the top</span>' : `<button class="btn sec sm" onclick="RD.userResetForm('${u.uid}')">Reset password</button> <button class="btn sec sm" onclick="RD.userActive('${u.uid}',${!u.active})">${u.active ? 'Switch off' : 'Switch on'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
 }
 async function addUser(){
-  const name = $('uName').value.trim(), email = toEmail($('uEmail').value), pass = $('uPass').value, r = $('uRole').value, err = $('uErr'), btn = $('uBtn'); err.textContent = ''; userMsg = '';
-  if (name.length < 2){ err.textContent = 'Enter the name.'; return; } if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ err.textContent = 'Enter a username (letters and numbers) or a valid email.'; return; } if (pass.length < 8){ err.textContent = 'Password must be at least 8 characters.'; return; }
+  const name = $('uName').value.trim(), typed = $('uEmail').value, email = toEmail(typed), login = loginKey(typed), pass = $('uPass').value, r = $('uRole').value, err = $('uErr'), btn = $('uBtn'); err.textContent = ''; userMsg = '';
+  if (name.length < 2){ err.textContent = 'Enter the name.'; return; } if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ err.textContent = 'Enter a username (letters and numbers) or a valid email.'; return; } if (passProblem(pass)){ err.textContent = passProblem(pass); return; }
+  if (users.some(u => !u.replacedBy && loginName(u) === login)){ err.textContent = 'That username already has a login. Use “Reset password” on it in the list below, or choose another username.'; return; }
   btn.disabled = true;
   let app2 = null;
   try{
     app2 = initializeApp(firebaseConfig, 'second-' + Date.now());           // a second session, so the admin stays signed in
     const a2 = getAuth(app2), cred = await createUserWithEmailAndPassword(a2, email, pass);
-    await setDoc(doc(db, 'pubUsers', cred.user.uid), { name, email, role: r, active: true, createdAt: new Date().toISOString(), createdBy: me.name });
+    await setDoc(doc(db, 'pubUsers', cred.user.uid), { name, email, login, role: r, active: true, createdAt: new Date().toISOString(), createdBy: me.name });
     await signOut(a2);
     ['uName', 'uEmail', 'uPass'].forEach(k => $(k).value = '');
-    userMsg = `<span class="ok">Login created for ${esc(name)}. Share the email and password with them privately.</span>`; err.innerHTML = userMsg;
+    userMsg = `<span class="ok">Login created for ${esc(name)}: username <b>${esc(login)}</b>, password <b>${esc(pass)}</b>, role ${esc(ROLE_NAME[r])}. Share these with them privately. They must pick the role “${esc(ROLE_NAME[r])}” when signing in.</span>`; err.innerHTML = userMsg;
   } catch(e){
     console.error(e); err.textContent = (e.code || '').includes('email-already-in-use') ? 'That email already has a login. Switch the account on in the list below, or use another email.' : (e.code || '').includes('weak-password') ? 'Choose a stronger password.' : 'Could not create the login. Please try again.';
   } finally { btn.disabled = false; }
+}
+
+// ---- admin: reset another user's password ----
+// Firebase does not let a web page set someone else's password, so the login is re-issued: a new Firebase
+// account with the new password, the same name, username and role; pubLogins/<username> points sign-in to it
+// and the old account is switched off. The user keeps typing the same username.
+function userResetForm(uid){
+  const u = users.find(x => x.uid === uid); if (!u) return;
+  openModal(`<h3>Reset password</h3>
+    <div class="small" style="margin-bottom:10px;"><b>${esc(u.name)}</b> · username <b>${esc(loginName(u))}</b> · ${esc(ROLE_NAME[normRole(u.role)] || u.role)}</div>
+    <div class="field"><label>New password (min 8, case-sensitive)</label><input id="rpPass" ${PASS_ATTRS}></div>
+    <div class="small muted">The old password stops working at once. The username stays the same.</div>
+    <div class="err" id="rpErr" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" id="rpBtn" onclick="RD.userReset('${uid}')">Set new password</button><button class="btn sec" onclick="RD.closeModal()">Cancel</button></div>`);
+  setTimeout(() => $('rpPass') && $('rpPass').focus(), 50);
+}
+async function userReset(uid){
+  const u = users.find(x => x.uid === uid), pass = $('rpPass').value, err = $('rpErr'), btn = $('rpBtn'); err.textContent = '';
+  if (!u) return; if (passProblem(pass)){ err.textContent = passProblem(pass); return; }
+  const login = loginKey(loginName(u)), n = (Number(u.rev) || 1) + 1, slug = login.replace(/@.*/, '').replace(/[^a-z0-9._-]/g, '') || 'user', now = new Date().toISOString();
+  btn.disabled = true; err.style.color = 'var(--muted)'; err.textContent = 'Setting the new password…';
+  try{
+    const a2 = getAuth(initializeApp(firebaseConfig, 'reset-' + Date.now()));      // a second session, so the admin stays signed in
+    let cred, newEmail = `${slug}.r${n}@rebelden.staff`;
+    try { cred = await createUserWithEmailAndPassword(a2, newEmail, pass); }
+    catch(e){ if (!String(e.code || '').includes('email-already-in-use')) throw e; newEmail = `${slug}.r${n}x${Date.now().toString(36)}@rebelden.staff`; cred = await createUserWithEmailAndPassword(a2, newEmail, pass); }
+    try{
+      const b = writeBatch(db);
+      b.set(doc(db, 'pubUsers', cred.user.uid), { name: u.name, email: newEmail, login, role: normRole(u.role), active: u.active !== false, rev: n, createdAt: u.createdAt || now, createdBy: u.createdBy || '', resetAt: now, resetBy: me.name });
+      b.set(doc(db, 'pubLogins', login), { email: newEmail, uid: cred.user.uid, at: now, by: me.name });
+      b.update(doc(db, 'pubUsers', uid), { active: false, replacedBy: cred.user.uid, replacedAt: now });
+      await b.commit();
+    } catch(x){ try { await cred.user.delete(); } catch(_){} throw x; }               // nothing half-done is left behind
+    await signOut(a2);
+    $('modalHost').querySelector('.box').innerHTML = `<h3>Password reset</h3><p><b>${esc(u.name)}</b> can now sign in with</p>
+      <p>Username: <b>${esc(login)}</b><br>Password: <b>${esc(pass)}</b><br>Role: <b>${esc(ROLE_NAME[normRole(u.role)] || u.role)}</b></p>
+      <p class="small muted">Share these privately. The old password no longer works.</p><button class="btn" onclick="RD.closeModal()">Done</button>`;
+  } catch(e){
+    console.error('reset failed', e); const c = String(e.code || e.message || ''); err.style.color = '';
+    err.textContent = c.includes('permission') ? 'Firebase refused the change: the “pubLogins” rule has not been added to the Firestore rules yet. Add it (see the setup note), publish the rules, then try again.'
+      : c.includes('weak-password') ? 'Choose a stronger password.' : c.includes('network') ? 'No internet connection. Please try again.' : `Could not reset the password (${c || 'unknown error'}).`;
+    btn.disabled = false;
+  }
+}
+// ---- everyone: change my own password ----
+function myPassForm(){
+  openModal(`<h3>Change my password</h3>
+    <div class="field"><label>Current password</label><input id="mpOld" type="password" autocomplete="current-password"></div>
+    <div class="field"><label>New password (min 8, case-sensitive)</label><input id="mpNew" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+    <div class="field"><label>Repeat new password</label><input id="mpNew2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+    <div class="err" id="mpErr" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn" id="mpBtn" onclick="RD.myPassSave()">Change password</button><button class="btn sec" onclick="RD.closeModal()">Cancel</button></div>`);
+}
+async function myPassSave(){
+  const old = $('mpOld').value, nw = $('mpNew').value, err = $('mpErr'), btn = $('mpBtn'); err.style.color = ''; err.textContent = '';
+  if (passProblem(nw)) return (err.textContent = passProblem(nw));
+  if (nw !== $('mpNew2').value) return (err.textContent = 'The two new passwords do not match.');
+  if (nw === old) return (err.textContent = 'The new password is the same as the current one.');
+  btn.disabled = true;
+  try{
+    const u = auth.currentUser;
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, old));
+    await updatePassword(u, nw);
+    $('modalHost').querySelector('.box').innerHTML = '<h3>Password changed</h3><p>Use the new password next time you sign in.</p><button class="btn" onclick="RD.closeModal()">Done</button>';
+  } catch(e){
+    console.error(e); const c = String(e.code || ''); btn.disabled = false;
+    err.textContent = /invalid-credential|wrong-password/.test(c) ? 'The current password is wrong.' : c.includes('too-many-requests') ? 'Too many tries. Wait a few minutes and try again.' : c.includes('weak-password') ? 'Choose a stronger password.' : `Could not change the password (${c || 'unknown error'}).`;
+  }
 }
 async function userRole(uid, r){ try{ await updateDoc(doc(db, 'pubUsers', uid), { role: r }); } catch(e){ alert('Could not change the role.'); } }
 async function userActive(uid, on){ try{ await updateDoc(doc(db, 'pubUsers', uid), { active: on }); } catch(e){ alert('Could not change the status.'); } }
@@ -2876,7 +2963,7 @@ async function publishMenu(){
 }
 
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
-  invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, saveSet, publishMenu } });
+  invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, userResetForm, userReset, myPassForm, myPassSave, saveSet, publishMenu } });
 Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
   bkSet, bkFrom, bkSplit, bkClear, bkOfferPreview, bkOfferPdf, bkOfferShare, bkOfferPrint, bkM, bkSlip, bkSlipPdf, bkSlipShare, bkSlipPrint, bkAllPdf, bkAllShare, bkAllPrint,
   offerFor, offerSet, offerFill, offerPreview, offerShare, offerShareWa, offerPdf, offerPrint, offerWa, resumeRead, resumeClear, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
