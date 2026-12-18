@@ -5,8 +5,8 @@
   "start_url": "./trojan-pub-staff.html",
   "scope": "./trojan-pub-staff.html",
   "display": "standalone",
-  "background_color": "#120f18",
-  "theme_color": "#120f18",
+  "background_color": "#eef4fc",
+  "theme_color": "#1553c4",
   "icons": [
     {
       "src": "trojan-staff-icon-192.png",
