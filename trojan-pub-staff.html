@@ -567,7 +567,7 @@ function rInv(){
   const list = items.filter(i => invCat === 'All' || i.category === invCat);
   const value = r2(items.reduce((s, i) => s + (i.track && i.cost ? (isSpirit(i) ? i.stock / i.volumeMl : i.stock) * i.cost : 0), 0));
   $('v-inv').innerHTML = `<div class="toolbar"><div class="field"><label>Category</label><select onchange="RD.invCat(this.value)"><option>All</option>${CATS.map(c => `<option ${c === invCat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
-    <div style="margin-left:auto;display:flex;gap:8px;">${canStock() ? `<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>` : ''}${canStock() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">${isAdmin() ? `<button class="btn red" onclick="RD.wipeForm()">Wipe all stock</button><button class="btn sec" onclick="RD.stockEntry()">Enter stock</button>` : ''}${canStock() ? `<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>` : ''}${canStock() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
     ${canStock() ? `<div class="stats"><div class="stat"><small>Stock value (at cost)</small><strong>${inr(value)}</strong></div><div class="stat"><small>Items</small><strong>${items.length}</strong></div><div class="stat"><small>Low stock</small><strong>${items.filter(i => i.active && lowOf(i)).length}</strong></div></div>` : ''}
     <div class="card scroll"><table><thead><tr><th>Item</th><th>Category</th><th>Prices</th><th class="num">Stock</th><th></th></tr></thead><tbody>
     ${list.length ? list.map(i => `<tr style="${i.active ? '' : 'opacity:.45'}"><td><b>${esc(i.name)}</b>${i.needsPrice ? ' <span class="badge b-warn">Set price</span>' : ''}${i.brand ? `<div class="small muted">${esc(i.brand)}</div>` : ''}</td><td>${esc(i.category)}</td><td>${priceRange(i)}${isSpirit(i) ? `<div class="small muted">${i.volumeMl} ml bottle</div>` : ''}</td>
@@ -649,6 +649,100 @@ async function saveAdj(id){
     });
     closeModal();
   } catch(e){ err.textContent = e.message === 'neg' ? 'That would take the stock below zero.' : 'Could not save. Please try again.'; }
+}
+
+// ================= ADMIN: ENTER STOCK (all items) and WIPE ALL STOCK =================
+// Both save in groups inside transactions, so a sale made at the same moment is never half-counted. Every change goes to pubStockLog.
+const STOCK_GROUP = 100;
+let bulkBusy = false;
+async function setStocks(list, reason, note, onStep){          // list: [{ id, stock }] in ml (spirits) or units. Returns how many items changed.
+  let changed = 0;
+  for (let i = 0; i < list.length; i += STOCK_GROUP){
+    const part = list.slice(i, i + STOCK_GROUP);
+    changed += await runTransaction(db, async tx => {
+      const snaps = await Promise.all(part.map(x => tx.get(doc(db, 'pubItems', x.id)))), at = new Date().toISOString(); let n = 0;
+      snaps.forEach((s, k) => {
+        if (!s.exists()) return;
+        const cur = Number(s.data().stock) || 0, next = r2(part[k].stock); if (cur === next) return;
+        tx.update(doc(db, 'pubItems', part[k].id), { stock: next });
+        tx.set(doc(collection(db, 'pubStockLog')), { itemId: part[k].id, name: s.data().name || '', delta: r2(next - cur), before: cur, reason, note: note || '', by: me.name, at }); n++;
+      });
+      return n;
+    });
+    if (onStep) onStep(Math.min(i + STOCK_GROUP, list.length), list.length);
+  }
+  return changed;
+}
+function bulkModal(html, width){                               // a tap outside the box must not throw away typed counts
+  openModal(html); const m = document.querySelector('#modalHost .modal'); m.removeAttribute('onclick'); m.querySelector('.box').style.maxWidth = width;
+}
+function bulkDone(title, text){ $('modalHost').querySelector('.box').innerHTML = `<h3>${title}</h3><p>${text}</p><button class="btn" onclick="RD.closeModal()">Done</button>`; }
+
+function stockEntry(){
+  if (!isAdmin()) return;
+  const list = items.filter(i => i.track), cats = [...CATS, ...new Set(list.map(i => i.category).filter(c => !CATS.includes(c)))];
+  const inp = (i, f, label, val) => `<input data-se="${i.id}" data-f="${f}" type="number" inputmode="decimal" min="0" step="any" placeholder="${val}" aria-label="${esc(i.name)} ${label}" oninput="RD.stockEntryCount()" onwheel="this.blur()" style="width:88px;text-align:right;">`;
+  bulkModal(`<h3>Enter stock</h3>
+    <p class="muted small" style="margin-top:0;">Type the quantity you have now. It replaces the current stock. Leave a box empty to keep that item as it is; type 0 if there is none. For an opened bottle, put the full bottles in the first box and the loose ml in the second.</p>
+    ${list.length ? `<div class="field"><input id="seQ" type="search" placeholder="Search item…" aria-label="Search item" oninput="RD.stockEntryFind()"></div>
+    <div class="scroll" style="max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:10px;"><table><thead><tr><th>Item</th><th class="num">Bottles / units</th><th class="num">Loose ml</th></tr></thead>
+    ${cats.map(c => { const l = list.filter(i => i.category === c); return l.length ? `<tbody data-secat><tr><td colspan="3" style="background:var(--card2);font-weight:700;">${esc(c)}</td></tr>${l.map(i => `<tr data-sename="${esc((i.name + ' ' + (i.brand || '')).toLowerCase())}"><td><b>${esc(i.name)}</b>${isSpirit(i) ? ` <span class="small muted">${i.volumeMl} ml</span>` : ''}<div class="small muted">Now: ${stockText(i)}</div></td>
+      <td class="num">${inp(i, 'q', isSpirit(i) ? 'full bottles' : 'units', isSpirit(i) ? 'bottles' : 'units')}</td><td class="num">${isSpirit(i) ? inp(i, 'ml', 'loose ml', 'ml') : ''}</td></tr>`).join('')}</tbody>` : ''; }).join('')}
+    </table></div>` : '<p>There are no stock items yet. Add items first with “+ Add item”, or upload an invoice in Stock in.</p>'}
+    <div class="err" id="seErr" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">${list.length ? '<button class="btn" id="seBtn" onclick="RD.stockEntrySave()" disabled>Save stock</button>' : ''}<button class="btn sec" id="seNo" onclick="RD.stockEntryClose()">Cancel</button></div>`, '760px');
+}
+function stockEntryFind(){
+  const q = $('seQ').value.trim().toLowerCase();
+  document.querySelectorAll('[data-secat]').forEach(b => { let any = false; b.querySelectorAll('[data-sename]').forEach(r => { const hit = r.dataset.sename.includes(q); r.classList.toggle('hidden', !hit); any = any || hit; }); b.classList.toggle('hidden', !any); });
+}
+function stockEntryRows(){                                     // only the items where something was typed
+  const got = {}; let bad = null;
+  document.querySelectorAll('[data-se]').forEach(el => {
+    if (el.value === '' && !el.validity.badInput) return;
+    const v = Number(el.value); if (el.validity.badInput || !(v >= 0)){ bad = bad || el; return; }
+    (got[el.dataset.se] = got[el.dataset.se] || {})[el.dataset.f] = v;
+  });
+  return { got, bad };
+}
+function stockEntryCount(){ const { got, bad } = stockEntryRows(), n = Object.keys(got).length, b = $('seBtn'); b.disabled = !n && !bad; b.textContent = n ? `Save stock (${n} item${n === 1 ? '' : 's'})` : 'Save stock'; }
+function stockEntryClose(){ if (bulkBusy) return; const { got, bad } = stockEntryRows(); if ((bad || Object.keys(got).length) && !confirm('Close without saving the stock you typed?')) return; closeModal(); }
+async function stockEntrySave(){
+  if (!isAdmin() || bulkBusy) return;
+  const err = $('seErr'), { got, bad } = stockEntryRows(); err.textContent = '';
+  if (bad){ $('seQ').value = ''; stockEntryFind(); err.textContent = 'Quantities must be numbers, 0 or more.'; bad.focus(); return; }
+  const list = Object.keys(got).filter(byId).map(id => { const it = byId(id), g = got[id]; return { id, stock: isSpirit(it) ? (g.q || 0) * it.volumeMl + (g.ml || 0) : (g.q || 0) }; });
+  if (!list.length){ err.textContent = 'Type the stock for at least one item.'; return; }
+  bulkBusy = true; $('seBtn').disabled = $('seNo').disabled = true; $('seBtn').textContent = 'Saving…';
+  try{
+    await setStocks(list, 'count', 'Enter stock', (d, t) => { $('seBtn').textContent = `Saving… ${d} of ${t}`; });
+    bulkDone('Stock saved', `Stock is entered for <b>${list.length}</b> item${list.length === 1 ? '' : 's'}.`);
+  } catch(e){ console.error(e); err.textContent = 'Could not save everything. Check the connection and press Save again; nothing will be counted twice.'; $('seBtn').disabled = $('seNo').disabled = false; stockEntryCount(); }
+  finally { bulkBusy = false; }
+}
+
+function wipeForm(){
+  if (!isAdmin()) return;
+  const n = items.filter(i => Number(i.stock)).length;
+  if (!n){ bulkModal('<h3>Wipe all stock</h3><p>All stock is already zero.</p><button class="btn" onclick="RD.closeModal()">OK</button>', '480px'); return; }
+  bulkModal(`<h3>Wipe all stock</h3>
+    <p>This sets the stock of <b>${n} item${n === 1 ? '' : 's'}</b> to <b>zero</b>, in every category. It cannot be undone.</p>
+    <p class="muted small">Items, prices, bills, purchases and reports are kept. Items with zero stock cannot be billed until you enter stock again.</p>
+    <div class="field"><label style="text-transform:none;font-size:14px;color:var(--text);"><input type="checkbox" id="wpCsv" style="width:auto;" checked> Download the current stock as a CSV file first</label></div>
+    <div class="field"><label for="wpWord">Type WIPE to confirm</label><input id="wpWord" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="document.getElementById('wpBtn').disabled=this.value.trim().toUpperCase()!=='WIPE'"></div>
+    <div class="err" id="wpErr" role="alert"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn red" id="wpBtn" onclick="RD.wipeStock()" disabled>Wipe all stock</button><button class="btn sec" id="wpNo" onclick="RD.closeModal()">Cancel</button></div>`, '480px');
+}
+async function wipeStock(){
+  if (!isAdmin() || bulkBusy || $('wpWord').value.trim().toUpperCase() !== 'WIPE') return;
+  bulkBusy = true; const btn = $('wpBtn'); btn.disabled = $('wpNo').disabled = true; btn.textContent = 'Wiping…'; $('wpErr').textContent = '';
+  try{
+    if ($('wpCsv').checked){ exportStock(); $('wpCsv').checked = false; }      // once only: a retry must not save a half-wiped list
+    const n = await setStocks(items.map(i => ({ id: i.id, stock: 0 })), 'wipe', 'Wipe all stock', (d, t) => { btn.textContent = `Wiping… ${d} of ${t}`; });
+    bulkDone('Stock wiped', `Stock is now zero for all items (${n} changed). Enter the new stock when you are ready.`);
+    $('modalHost').querySelector('.box').insertAdjacentHTML('beforeend', ' <button class="btn sec" onclick="RD.stockEntry()">Enter stock now</button>');
+  } catch(e){ console.error(e); $('wpErr').textContent = 'Could not finish. Some items may still have stock. Check the connection and press Wipe again.'; btn.disabled = $('wpNo').disabled = false; btn.textContent = 'Wipe all stock'; }
+  finally { bulkBusy = false; }
 }
 
 // ================= STOCK IN (purchases) =================
@@ -3064,7 +3158,7 @@ Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup,
 Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
   bkSet, bkFrom, bkSplit, bkClear, bkOfferPreview, bkOfferPdf, bkOfferShare, bkOfferPrint, bkM, bkSlip, bkSlipPdf, bkSlipShare, bkSlipPrint, bkAllPdf, bkAllShare, bkAllPrint,
   offerFor, offerSet, offerFill, offerPreview, offerShare, offerShareWa, offerPdf, offerPrint, offerWa, resumeRead, resumeClear, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
-Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv });
+Object.assign(window.RD, { icdcUnlock, icdcRead, icdcSet, icdcHead, icdcCharge, icdcAdd, icdcDel, icdcCancel, icdcCsv, icdcSave, purchCsv, stockEntry, stockEntryFind, stockEntryCount, stockEntryClose, stockEntrySave, wipeForm, wipeStock });
 </script>
 <div id="tpInstallHelp" class="hidden" style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;padding:16px" onclick="if(event.target===this)this.classList.add('hidden')">
   <div style="width:100%;max-width:420px;background:var(--card);border:1px solid var(--amber);border-radius:16px;padding:20px;margin-bottom:10px">
