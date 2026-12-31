@@ -199,7 +199,7 @@ const fbApp = initializeApp(firebaseConfig), db = getFirestore(fbApp), auth = ge
 // ---------- constants ----------
 const CATS = ['Beer','Whisky','Vodka','Rum','Tequila','Gin','Brandy','Wine','Cocktails','Soft Drinks & Mixers','Food'];
 const UNIT_CATS = ['Beer','Wine','Cocktails','Soft Drinks & Mixers','Food'];
-const TABS = { admin:['dash','pos','bills','dayc','inv','purch','exp','rep','hrms','users','set'], manager:['att'], supervisor:['inv','purch'], cashier:['pos','bills','dayc'] };
+const TABS = { admin:['dash','pos','bills','dayc','inv','purch','exp','rep','hrms','users','set'], manager:['att','inv','purch'], supervisor:['inv'], cashier:['pos','bills','dayc'] };
 const ROLES = ['admin', 'manager', 'supervisor', 'cashier'], ROLE_NAME = { admin: 'Admin', manager: 'Manager', supervisor: 'Supervisor', cashier: 'Cashier' };
 const normRole = r => ({ billing: 'cashier', accountant: 'supervisor' })[r] || r;   // older logins
 const TAB_NAME = { dash:'Dashboard', pos:'Billing', bills:'Bills', dayc:'Day close', inv:'Inventory', purch:'Stock in', exp:'Pub expenses', rep:'Reports', hrms:'HRMS', att:'Attendance', users:'Users', set:'Settings' };
@@ -224,13 +224,19 @@ const fmtT = iso => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-d
 const role = () => me && me.role;
 const isAdmin = () => role() === 'admin';
 const canMoney = () => role() === 'admin';
-const canStock = () => role() === 'admin' || role() === 'supervisor';
+const canStock = () => role() === 'admin' || role() === 'manager';                                  // change stock
+const canSeeStock = () => canStock() || role() === 'supervisor';                                    // supervisor: view only
 const byId = id => items.find(i => i.id === id);
 const isSpirit = it => it.kind === 'spirit';
-function stockText(it){
+// stock = everything the pub has. godown = the part kept in the godown. The rest is at the bar counter, so a sale (which lowers stock) always comes off the bar.
+const PLACE = { bar: 'Bar counter', godown: 'Godown' };
+const godownOf = it => r2(Number(it.godown) || 0);
+const barOf = it => r2((Number(it.stock) || 0) - (Number(it.godown) || 0));
+const atPlace = (it, p) => p === 'bar' ? barOf(it) : p === 'godown' ? godownOf(it) : it.stock;
+function stockText(it, qty = it.stock){
   if (!it.track) return '—';
-  if (isSpirit(it)) return `${(it.stock / it.volumeMl).toFixed(1)} btl · ${Math.round(it.stock)} ml`;
-  return `${it.stock}`;
+  if (isSpirit(it)) return `${(qty / it.volumeMl).toFixed(1)} btl · ${Math.round(qty)} ml`;
+  return `${qty}`;
 }
 const lowOf = it => it.track && it.lowAt > 0 && it.stock <= (isSpirit(it) ? it.lowAt * it.volumeMl : it.lowAt);
 function openModal(html){ $('modalHost').innerHTML = `<div class="modal" onclick="if(event.target===this)RD.closeModal()"><div class="box">${html}</div></div>`; }
@@ -241,7 +247,7 @@ function csv(rows, name){
 }
 
 // ---------- auth ----------
-const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Staff attendance: today only. Earlier days are view-only (only the admin can change them).', supervisor: 'Stock: inventory, stock in (invoice upload), adjustments and new items.', cashier: 'Billing with discounts, bills, and the day-close report.' };
+const ROLE_INFO = { admin: 'Everything: billing, stock, prices, expenses, reports, HRMS, payroll, users and settings.', manager: 'Stock at the bar counter and godown (enter, move, adjust, stock in), and staff attendance for today only.', supervisor: 'View stock at the bar counter and godown. Cannot change it.', cashier: 'Billing with discounts, bills, and the day-close report.' };
 let pickedRole = null;
 const toEmail = v => { v = String(v).trim().toLowerCase(); return v.includes('@') ? v : v.replace(/[^a-z0-9._-]/g, '') + '@rebelden.staff'; };   // a short username becomes a login id
 // What a person types to sign in (username or email) → the key of their entry in pubLogins.
@@ -375,7 +381,7 @@ function start(){
   tab(TABS[me.role][0]);
 }
 function normItem(d){
-  return { name: '', brand: '', category: 'Beer', kind: UNIT_CATS.includes(d.category) ? 'unit' : 'spirit', volumeMl: 750, pegs: [], bottlePrice: 0, price: 0, cost: 0, stock: 0, lowAt: 0, taxPct: 0, track: true, active: true, ...d };
+  return { name: '', brand: '', category: 'Beer', kind: UNIT_CATS.includes(d.category) ? 'unit' : 'spirit', volumeMl: 750, pegs: [], bottlePrice: 0, price: 0, cost: 0, stock: 0, godown: 0, lowAt: 0, taxPct: 0, track: true, active: true, ...d };
 }
 function tab(t){
   if (curTab !== t && window.scrollY > 120) window.scrollTo(0, 0);       // a new tab starts at the top (long pages on phones)
@@ -413,7 +419,7 @@ function rDash(){
 
 // ================= BILLING / POS =================
 function cartMlFor(id){ return cart.filter(l => l.itemId === id).reduce((s, l) => s + l.qty * l.deduct, 0); }
-function availOf(it){ return it.track ? it.stock - cartMlFor(it.id) : Infinity; }
+function availOf(it){ return it.track ? barOf(it) - cartMlFor(it.id) : Infinity; }
 function priceRange(it){
   const p = isSpirit(it) ? [...(it.pegs || []).map(x => x.price), it.bottlePrice].filter(x => x > 0) : [it.price];
   if (!p.length) return '—'; const a = Math.min(...p), b = Math.max(...p); return a === b ? inr(a) : `${inr(a)} – ${inr(b)}`;
@@ -429,7 +435,7 @@ function rPos(){
   }
   $('posChips').innerHTML = cats.map(c => `<span class="chip ${c === posCat ? 'on' : ''}" onclick="RD.posCat('${esc(c)}')">${esc(c)}</span>`).join('');
   $('posGrid').innerHTML = list.length ? list.map(i => { const out = i.track && availOf(i) <= 0;
-    return `<button class="prod ${out ? 'out' : ''}" ${out ? 'disabled' : ''} onclick="RD.pick('${i.id}')"><b>${esc(i.name)}</b><span>${esc(i.category)}${i.track ? ' · ' + (out ? 'out of stock' : stockText(i)) : ''}</span><span style="color:var(--amber);font-weight:700;">${priceRange(i)}</span></button>`; }).join('') : '<div class="muted">No items. Ask the admin to add items in Inventory.</div>';
+    return `<button class="prod ${out ? 'out' : ''}" ${out ? 'disabled' : ''} onclick="RD.pick('${i.id}')"><b>${esc(i.name)}</b><span>${esc(i.category)}${i.track ? ' · ' + (out ? (godownOf(i) > 0 ? 'none at bar, in godown' : 'out of stock') : stockText(i, barOf(i))) : ''}</span><span style="color:var(--amber);font-weight:700;">${priceRange(i)}</span></button>`; }).join('') : '<div class="muted">No items. Ask the admin to add items in Inventory.</div>';
   drawCart();
 }
 function posSearch(v){ posQ = v; rPos(); }
@@ -443,14 +449,14 @@ function pick(id){
 }
 function addOpt(id, k){ const it = byId(id), o = window.__opts[k]; closeModal(); addLine(it, o.label, o.price, 1, o.ml); }
 function addLine(it, label, price, qty, deduct){
-  if (it.track && availOf(it) < deduct * qty){ alert('Not enough stock for ' + it.name); return; }
+  if (it.track && availOf(it) < deduct * qty){ alert('Not enough stock at the bar counter for ' + it.name + (godownOf(it) > 0 ? '. There is stock in the godown: ask the admin or manager to move it to the bar.' : '')); return; }
   const ex = cart.find(l => l.itemId === it.id && l.label === label);
   if (ex) ex.qty += qty; else cart.push({ itemId: it.id, name: it.name, label, price, qty, deduct, taxPct: it.taxPct || 0, track: it.track, category: it.category });
   rPos();
 }
 function qtyChg(k, d){
   const l = cart[k], it = byId(l.itemId);
-  if (d > 0 && it && it.track && availOf(it) < l.deduct){ alert('No more stock for ' + l.name); return; }
+  if (d > 0 && it && it.track && availOf(it) < l.deduct){ alert('No more stock at the bar counter for ' + l.name); return; }
   l.qty += d; if (l.qty <= 0) cart.splice(k, 1); rPos();
 }
 function totals(){
@@ -495,7 +501,7 @@ async function makeBill(){
       let seq = 0; if (cs.exists() && cs.data().date === dateKey) seq = cs.data().seq || 0;
       const need = {}; lines.forEach(l => { if (l.track) need[l.itemId] = (need[l.itemId] || 0) + l.qty * l.deduct; });
       const ids = Object.keys(need), snaps = await Promise.all(ids.map(id => tx.get(doc(db, 'pubItems', id))));
-      snaps.forEach(s => { if (!s.exists() || (s.data().stock || 0) < need[s.id]) throw new Error('STOCK:' + (s.exists() ? s.data().name : 'item')); });
+      snaps.forEach(s => { if (!s.exists() || barOf(s.data()) < need[s.id]) throw new Error('STOCK:' + (s.exists() ? s.data().name : 'item')); });
       seq++;
       const billNo = `TP-${dateKey.slice(2).replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
       const b = { billNo, date: dateKey, createdAt: d.toISOString(), ...meta, lines, subtotal: T.sub, discount: T.disc, tax: T.tax, roundOff: T.roundOff, total: T.total, status: 'paid', by: me.uid, byName: me.name };
@@ -509,7 +515,7 @@ async function makeBill(){
     rPos(); showBill(bill);
   } catch(e){
     console.error(e);
-    err.textContent = String(e.message || '').startsWith('STOCK:') ? `Not enough stock for ${e.message.slice(6)}. Refresh and adjust the bill.` : 'Could not save the bill. Check the connection and try again.';
+    err.textContent = String(e.message || '').startsWith('STOCK:') ? `Not enough stock at the bar counter for ${e.message.slice(6)}. Refresh and adjust the bill.` : 'Could not save the bill. Check the connection and try again.';
     btn.disabled = false;
   }
 }
@@ -562,19 +568,52 @@ async function voidBill(id){
 }
 
 // ================= INVENTORY =================
-let invCat = 'All';
+let invCat = 'All', invPlace = 'all';
 function rInv(){
-  const list = items.filter(i => invCat === 'All' || i.category === invCat);
-  const value = r2(items.reduce((s, i) => s + (i.track && i.cost ? (isSpirit(i) ? i.stock / i.volumeMl : i.stock) * i.cost : 0), 0));
-  $('v-inv').innerHTML = `<div class="toolbar"><div class="field"><label>Category</label><select onchange="RD.invCat(this.value)"><option>All</option>${CATS.map(c => `<option ${c === invCat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
-    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">${isAdmin() ? `<button class="btn red" onclick="RD.wipeForm()">Wipe all stock</button><button class="btn sec" onclick="RD.stockEntry()">Enter stock</button>` : ''}${canStock() ? `<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>` : ''}${canStock() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
-    ${canStock() ? `<div class="stats"><div class="stat"><small>Stock value (at cost)</small><strong>${inr(value)}</strong></div><div class="stat"><small>Items</small><strong>${items.length}</strong></div><div class="stat"><small>Low stock</small><strong>${items.filter(i => i.active && lowOf(i)).length}</strong></div></div>` : ''}
-    <div class="card scroll"><table><thead><tr><th>Item</th><th>Category</th><th>Prices</th><th class="num">Stock</th><th></th></tr></thead><tbody>
+  const list = items.filter(i => (invCat === 'All' || i.category === invCat) && (invPlace === 'all' || i.track)), all = invPlace === 'all';
+  const val = p => r2(items.reduce((s, i) => s + (i.track && i.cost ? (isSpirit(i) ? atPlace(i, p) / i.volumeMl : atPlace(i, p)) * i.cost : 0), 0));
+  const cols = all ? ['bar', 'godown', 'all'] : [invPlace], head = { bar: 'Bar counter', godown: 'Godown', all: 'Total' };
+  const refill = i => i.active && i.track && barOf(i) <= 0 && godownOf(i) > 0;
+  $('v-inv').innerHTML = `<div class="chips">${[['all', 'All stock'], ['bar', 'Stock at bar counter'], ['godown', 'Stock at godown']].map(([k, l]) => `<button type="button" class="chip ${k === invPlace ? 'on' : ''}" aria-pressed="${k === invPlace}" onclick="RD.invPlace('${k}')">${l}</button>`).join('')}</div>
+    <div class="toolbar"><div class="field"><label>Category</label><select onchange="RD.invCat(this.value)"><option>All</option>${CATS.map(c => `<option ${c === invCat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">${isAdmin() ? `<button class="btn red" onclick="RD.wipeForm()">Wipe all stock</button>` : ''}${canStock() ? `<button class="btn sec" onclick="RD.stockEntry()">Enter stock</button>` : ''}<button class="btn sec" onclick="RD.exportStock()">Export CSV</button>${canStock() ? `<button class="btn" onclick="RD.itemForm()">+ Add item</button>` : ''}</div></div>
+    ${canStock() ? '' : '<div class="muted small" style="margin-bottom:10px;">View only. The admin or manager can change stock.</div>'}
+    <div class="stats"><div class="stat"><small>${all ? 'Total stock value (at cost)' : head[invPlace] + ' value (at cost)'}</small><strong>${inr(val(invPlace))}</strong>${all ? `<div class="small muted">Bar ${inr(val('bar'))} · Godown ${inr(val('godown'))}</div>` : ''}</div><div class="stat"><small>Items</small><strong>${items.length}</strong></div><div class="stat"><small>Low stock</small><strong>${items.filter(i => i.active && lowOf(i)).length}</strong></div><div class="stat"><small>Empty at bar, in godown</small><strong>${items.filter(refill).length}</strong></div></div>
+    <div class="card scroll"><table><thead><tr><th>Item</th><th>Category</th><th>Prices</th>${cols.map(c => `<th class="num">${head[c]}</th>`).join('')}<th></th></tr></thead><tbody>
     ${list.length ? list.map(i => `<tr style="${i.active ? '' : 'opacity:.45'}"><td><b>${esc(i.name)}</b>${i.needsPrice ? ' <span class="badge b-warn">Set price</span>' : ''}${i.brand ? `<div class="small muted">${esc(i.brand)}</div>` : ''}</td><td>${esc(i.category)}</td><td>${priceRange(i)}${isSpirit(i) ? `<div class="small muted">${i.volumeMl} ml bottle</div>` : ''}</td>
-      <td class="num">${stockText(i)} ${lowOf(i) ? '<span class="badge b-warn">Low</span>' : ''}</td>
-      <td style="white-space:nowrap;">${canStock() && i.track ? `<button class="btn sec sm" onclick="RD.adjForm('${i.id}')">Adjust</button> ` : ''}${isAdmin() || (canStock() && i.needsPrice) ? `<button class="btn sec sm" onclick="RD.itemForm('${i.id}')">Edit</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">No items yet.</td></tr>'}</tbody></table></div>`;
+      ${cols.map(c => `<td class="num">${stockText(i, atPlace(i, c))} ${c === 'bar' && refill(i) ? '<span class="badge b-warn">Refill</span>' : ''}${(c === 'all' || !all) && lowOf(i) ? '<span class="badge b-warn">Low</span>' : ''}</td>`).join('')}
+      <td style="white-space:nowrap;">${canStock() && i.track ? `<button class="btn sec sm" onclick="RD.moveForm('${i.id}')">Move</button> <button class="btn sec sm" onclick="RD.adjForm('${i.id}')">Adjust</button> ` : ''}${isAdmin() || (canStock() && i.needsPrice) ? `<button class="btn sec sm" onclick="RD.itemForm('${i.id}')">Edit</button>` : ''}</td></tr>`).join('') : `<tr><td colspan="${4 + cols.length}" class="muted">No items yet.</td></tr>`}</tbody></table></div>`;
 }
-function exportStock(){ csv([['Item', 'Category', 'Stock (bottles/units)', 'Stock (ml)', 'Cost', 'Low at'], ...items.map(i => [i.name, i.category, isSpirit(i) ? (i.stock / i.volumeMl).toFixed(2) : i.stock, isSpirit(i) ? i.stock : '', i.cost, i.lowAt])], `trojan-pub-stock-${today()}.csv`); }
+function exportStock(){
+  const q = (i, p) => isSpirit(i) ? (atPlace(i, p) / i.volumeMl).toFixed(2) : atPlace(i, p), ml = (i, p) => isSpirit(i) ? atPlace(i, p) : '';
+  csv([['Item', 'Category', 'Bar counter (bottles/units)', 'Bar counter (ml)', 'Godown (bottles/units)', 'Godown (ml)', 'Total (bottles/units)', 'Total (ml)', 'Cost', 'Low at'],
+    ...items.map(i => [i.name, i.category, q(i, 'bar'), ml(i, 'bar'), q(i, 'godown'), ml(i, 'godown'), q(i, 'all'), ml(i, 'all'), i.cost, i.lowAt])], `trojan-pub-stock-${today()}.csv`);
+}
+// Move stock between the godown and the bar counter. The total does not change.
+function moveForm(id){
+  if (!canStock()) return;
+  const it = byId(id), from = godownOf(it) > 0 || barOf(it) <= 0 ? 'godown' : 'bar';
+  openModal(`<h3>Move stock</h3><div style="margin-bottom:10px;"><b>${esc(it.name)}</b><div class="muted small">Bar counter: ${stockText(it, barOf(it))}<br>Godown: ${stockText(it, godownOf(it))}</div></div>
+    <div class="field"><label for="mFrom">Move</label><select id="mFrom"><option value="godown" ${from === 'godown' ? 'selected' : ''}>Godown → Bar counter</option><option value="bar" ${from === 'bar' ? 'selected' : ''}>Bar counter → Godown</option></select></div>
+    <div class="field"><label for="mQty">Quantity in ${isSpirit(it) ? 'bottles' : 'units'}</label><input id="mQty" type="number" inputmode="decimal" min="0" step="any"></div>
+    <div class="err" id="mErr" role="alert"></div>
+    <div style="display:flex;gap:8px;"><button class="btn" id="mBtn" onclick="RD.saveMove('${id}')">Move</button><button class="btn sec" onclick="RD.closeModal()">Cancel</button></div>`);
+}
+async function saveMove(id){
+  if (!canStock()) return;
+  const it = byId(id), from = $('mFrom').value, q = Number($('mQty').value), err = $('mErr'); err.textContent = '';
+  if (!(q > 0)){ err.textContent = 'Enter the quantity to move.'; return; }
+  const amt = r2(q * (isSpirit(it) ? it.volumeMl : 1)); $('mBtn').disabled = true;
+  try{
+    await runTransaction(db, async tx => {
+      const ref = doc(db, 'pubItems', id), s = await tx.get(ref), d = s.data();
+      if (atPlace(d, from) < amt) throw new Error('short');
+      tx.update(ref, { godown: r2(godownOf(d) + (from === 'bar' ? amt : -amt)) });
+      tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: 0, moved: amt, from, to: from === 'bar' ? 'godown' : 'bar', reason: 'move', by: me.name, at: new Date().toISOString() });
+    });
+    closeModal();
+  } catch(e){ console.error(e); $('mBtn').disabled = false; err.textContent = e.message === 'short' ? `There is not that much at the ${PLACE[from].toLowerCase()}.` : 'Could not save. Please try again.'; }
+}
 function itemForm(id){
   const it = id ? byId(id) : normItem({ category: 'Whisky' }), pg = {}; (it.pegs || []).forEach(p => pg[p.ml] = p.price);
   openModal(`<h3>${id ? 'Edit item' : 'Add item'}</h3>
@@ -586,7 +625,7 @@ function itemForm(id){
     <div id="fUnit"><div class="field"><label>Selling price ₹</label><input id="fPrice" type="number" min="0" step="any" value="${it.price || ''}"></div></div>
     <div class="row"><div class="field"><label>Cost per bottle / unit ₹</label><input id="fCost" type="number" min="0" step="any" value="${it.cost || ''}"></div>
       <div class="field"><label>Low-stock alert at</label><input id="fLow" type="number" min="0" step="any" value="${it.lowAt || ''}"><div class="small muted" id="fLowU"></div></div></div>
-    ${id ? '' : `<div class="field"><label>Opening stock</label><input id="fStock" type="number" min="0" step="any" value="0"><div class="small muted" id="fStockU"></div></div>`}
+    ${id ? '' : `<div class="row"><div class="field"><label>Opening stock at bar counter</label><input id="fStock" type="number" min="0" step="any" value="0"><div class="small muted" id="fStockU"></div></div><div class="field"><label>Opening stock at godown</label><input id="fGod" type="number" min="0" step="any" value="0"><div class="small muted" id="fGodU"></div></div></div>`}
     <div class="field"><label><input type="checkbox" id="fTrack" style="width:auto;" ${it.track ? 'checked' : ''}> Track stock for this item</label></div>
     <div class="field"><label><input type="checkbox" id="fActive" style="width:auto;" ${it.active ? 'checked' : ''}> Available for sale</label></div>
     <div class="err" id="fErr" role="alert"></div>
@@ -597,9 +636,10 @@ function itemKind(setTrack){
   const sp = !UNIT_CATS.includes($('fCat').value);
   $('fSpirit').classList.toggle('hidden', !sp); $('fUnit').classList.toggle('hidden', sp);
   if (setTrack) $('fTrack').checked = !['Food', 'Cocktails'].includes($('fCat').value);   // food and cocktails are not stock-counted by default
-  const u = sp ? 'bottles' : 'units'; if ($('fLowU')) $('fLowU').textContent = 'In ' + u; if ($('fStockU')) $('fStockU').textContent = 'In ' + u;
+  const u = sp ? 'bottles' : 'units'; if ($('fLowU')) $('fLowU').textContent = 'In ' + u; ['fStockU', 'fGodU'].forEach(k => { if ($(k)) $(k).textContent = 'In ' + u; });
 }
 async function saveItem(id){
+  if (!canStock()) return;
   const err = $('fErr'); err.textContent = '';
   const name = $('fName').value.trim().replace(/\s+/g, ' '); if (name.length < 2){ err.textContent = 'Enter the item name.'; return; }
   const category = $('fCat').value, kind = UNIT_CATS.includes(category) ? 'unit' : 'spirit';
@@ -616,11 +656,12 @@ async function saveItem(id){
       if (old.kind !== kind){
         if (!old.needsPrice){ err.textContent = 'Changing between spirit and unit items is not allowed. Add a new item instead.'; return; }
         data.stock = kind === 'unit' ? r2(old.stock / (old.volumeMl || 750)) : r2(old.stock * (data.volumeMl || 750));   // item made from an invoice with the wrong category guess
+        data.godown = kind === 'unit' ? r2(godownOf(old) / (old.volumeMl || 750)) : r2(godownOf(old) * (data.volumeMl || 750));
       }
       if (kind === 'spirit' && old.kind === kind && old.volumeMl !== data.volumeMl && old.stock > 0){ err.textContent = 'Bottle size cannot change while stock exists. Adjust stock to zero first.'; return; }
       await updateDoc(doc(db, 'pubItems', id), data);
     } else {
-      const open = n('fStock'); data.stock = kind === 'spirit' ? r2(open * data.volumeMl) : open;
+      const per = kind === 'spirit' ? data.volumeMl : 1; data.godown = r2(n('fGod') * per); data.stock = r2(n('fStock') * per + data.godown);
       const ref = doc(collection(db, 'pubItems')); await setDoc(ref, data);
       if (data.stock) await setDoc(doc(collection(db, 'pubStockLog')), { itemId: ref.id, name, delta: data.stock, reason: 'opening', by: me.name, at: new Date().toISOString() });
     }
@@ -628,34 +669,38 @@ async function saveItem(id){
   } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; }
 }
 function adjForm(id){
+  if (!canStock()) return;
   const it = byId(id), u = isSpirit(it) ? 'bottles' : 'units';
-  openModal(`<h3>Adjust stock</h3><div style="margin-bottom:10px;"><b>${esc(it.name)}</b><div class="muted small">Now: ${stockText(it)}</div></div>
+  openModal(`<h3>Adjust stock</h3><div style="margin-bottom:10px;"><b>${esc(it.name)}</b><div class="muted small">Bar counter: ${stockText(it, barOf(it))}<br>Godown: ${stockText(it, godownOf(it))}</div></div>
+    <div class="field"><label for="aPlace">Where</label><select id="aPlace"><option value="bar">Bar counter</option><option value="godown" ${invPlace === 'godown' ? 'selected' : ''}>Godown</option></select></div>
     <div class="field"><label>What happened</label><select id="aWhy"><option value="count">Stock count correction (set to counted)</option><option value="wastage">Wastage / spillage / breakage (−)</option><option value="comp">Complimentary / staff (−)</option><option value="add">Found / returned stock (+)</option></select></div>
     <div class="field"><label>Quantity in ${u}</label><input id="aQty" type="number" min="0" step="any"></div>
     <div class="field"><label>Note</label><input id="aNote" maxlength="80"></div><div class="err" id="aErr" role="alert"></div>
     <div style="display:flex;gap:8px;"><button class="btn" onclick="RD.saveAdj('${id}')">Save</button><button class="btn sec" onclick="RD.closeModal()">Cancel</button></div>`);
 }
 async function saveAdj(id){
+  if (!canStock()) return;
+  const place = $('aPlace').value;
   const it = byId(id), why = $('aWhy').value, q = Number($('aQty').value), err = $('aErr');
   if (!(q >= 0) || $('aQty').value === ''){ err.textContent = 'Enter the quantity.'; return; }
   const per = isSpirit(it) ? it.volumeMl : 1;
   try{
     await runTransaction(db, async tx => {
-      const ref = doc(db, 'pubItems', id), s = await tx.get(ref), cur = s.data().stock || 0;
+      const ref = doc(db, 'pubItems', id), s = await tx.get(ref), d = s.data(), cur = atPlace(d, place);
       const next = why === 'count' ? q * per : why === 'add' ? cur + q * per : cur - q * per;
       if (next < 0) throw new Error('neg');
-      tx.update(ref, { stock: r2(next) });
-      tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: r2(next - cur), reason: why, note: $('aNote').value.trim(), by: me.name, at: new Date().toISOString() });
+      tx.update(ref, { stock: r2((d.stock || 0) + next - cur), ...(place === 'godown' ? { godown: r2(next) } : {}) });
+      tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: r2(next - cur), place, reason: why, note: $('aNote').value.trim(), by: me.name, at: new Date().toISOString() });
     });
     closeModal();
   } catch(e){ err.textContent = e.message === 'neg' ? 'That would take the stock below zero.' : 'Could not save. Please try again.'; }
 }
 
-// ================= ADMIN: ENTER STOCK (all items) and WIPE ALL STOCK =================
+// ================= ENTER STOCK (all items: admin, manager) and WIPE ALL STOCK (admin) =================
 // Both save in groups inside transactions, so a sale made at the same moment is never half-counted. Every change goes to pubStockLog.
 const STOCK_GROUP = 100;
 let bulkBusy = false;
-async function setStocks(list, reason, note, onStep){          // list: [{ id, stock }] in ml (spirits) or units. Returns how many items changed.
+async function setStocks(list, reason, note, onStep){          // list: [{ id, bar, godown }] in ml (spirits) or units; a place left out keeps its stock. Returns how many items changed.
   let changed = 0;
   for (let i = 0; i < list.length; i += STOCK_GROUP){
     const part = list.slice(i, i + STOCK_GROUP);
@@ -663,9 +708,10 @@ async function setStocks(list, reason, note, onStep){          // list: [{ id, s
       const snaps = await Promise.all(part.map(x => tx.get(doc(db, 'pubItems', x.id)))), at = new Date().toISOString(); let n = 0;
       snaps.forEach((s, k) => {
         if (!s.exists()) return;
-        const cur = Number(s.data().stock) || 0, next = r2(part[k].stock); if (cur === next) return;
-        tx.update(doc(db, 'pubItems', part[k].id), { stock: next });
-        tx.set(doc(collection(db, 'pubStockLog')), { itemId: part[k].id, name: s.data().name || '', delta: r2(next - cur), before: cur, reason, note: note || '', by: me.name, at }); n++;
+        const d = s.data(), cur = Number(d.stock) || 0, b0 = barOf(d), g0 = godownOf(d), b = part[k].bar == null ? b0 : r2(part[k].bar), g = part[k].godown == null ? g0 : r2(part[k].godown); if (b === b0 && g === g0) return;
+        const next = r2(b + g);
+        tx.update(doc(db, 'pubItems', part[k].id), { stock: next, godown: g });
+        tx.set(doc(collection(db, 'pubStockLog')), { itemId: part[k].id, name: s.data().name || '', delta: r2(next - cur), barDelta: r2(b - b0), godownDelta: r2(g - g0), before: cur, reason, note: note || '', by: me.name, at }); n++;
       });
       return n;
     });
@@ -679,15 +725,15 @@ function bulkModal(html, width){                               // a tap outside 
 function bulkDone(title, text){ $('modalHost').querySelector('.box').innerHTML = `<h3>${title}</h3><p>${text}</p><button class="btn" onclick="RD.closeModal()">Done</button>`; }
 
 function stockEntry(){
-  if (!isAdmin()) return;
+  if (!canStock()) return;
   const list = items.filter(i => i.track), cats = [...CATS, ...new Set(list.map(i => i.category).filter(c => !CATS.includes(c)))];
-  const inp = (i, f, label, val) => `<input data-se="${i.id}" data-f="${f}" type="number" inputmode="decimal" min="0" step="any" placeholder="${val}" aria-label="${esc(i.name)} ${label}" oninput="RD.stockEntryCount()" onwheel="this.blur()" style="width:88px;text-align:right;">`;
+  const inp = (i, f, label, val) => `<input data-se="${i.id}" data-f="${f}" type="number" inputmode="decimal" min="0" step="any" placeholder="${val}" aria-label="${esc(i.name)} ${label}" oninput="RD.stockEntryCount()" onwheel="this.blur()" style="width:70px;padding:9px 7px;text-align:right;">`;
   bulkModal(`<h3>Enter stock</h3>
-    <p class="muted small" style="margin-top:0;">Type the quantity you have now. It replaces the current stock. Leave a box empty to keep that item as it is; type 0 if there is none. For an opened bottle, put the full bottles in the first box and the loose ml in the second.</p>
+    <p class="muted small" style="margin-top:0;">Type the quantity you have now at the bar counter and in the godown. It replaces the current stock there. A place left empty keeps its stock; type 0 if there is none. For an opened bottle at the bar, put the full bottles in Bar and the rest in Bar loose ml.</p>
     ${list.length ? `<div class="field"><input id="seQ" type="search" placeholder="Search item…" aria-label="Search item" oninput="RD.stockEntryFind()"></div>
-    <div class="scroll" style="max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:10px;"><table><thead><tr><th>Item</th><th class="num">Bottles / units</th><th class="num">Loose ml</th></tr></thead>
-    ${cats.map(c => { const l = list.filter(i => i.category === c); return l.length ? `<tbody data-secat><tr><td colspan="3" style="background:var(--card2);font-weight:700;">${esc(c)}</td></tr>${l.map(i => `<tr data-sename="${esc((i.name + ' ' + (i.brand || '')).toLowerCase())}"><td><b>${esc(i.name)}</b>${isSpirit(i) ? ` <span class="small muted">${i.volumeMl} ml</span>` : ''}<div class="small muted">Now: ${stockText(i)}</div></td>
-      <td class="num">${inp(i, 'q', isSpirit(i) ? 'full bottles' : 'units', isSpirit(i) ? 'bottles' : 'units')}</td><td class="num">${isSpirit(i) ? inp(i, 'ml', 'loose ml', 'ml') : ''}</td></tr>`).join('')}</tbody>` : ''; }).join('')}
+    <div class="scroll" style="max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:10px;"><table><thead><tr><th>Item</th><th class="num">Bar</th><th class="num">Bar loose ml</th><th class="num">Godown</th></tr></thead>
+    ${cats.map(c => { const l = list.filter(i => i.category === c); return l.length ? `<tbody data-secat><tr><td colspan="4" style="background:var(--card2);font-weight:700;">${esc(c)}</td></tr>${l.map(i => `<tr data-sename="${esc((i.name + ' ' + (i.brand || '')).toLowerCase())}"><td><b>${esc(i.name)}</b>${isSpirit(i) ? ` <span class="small muted">${i.volumeMl} ml</span>` : ''}<div class="small muted">Bar: ${stockText(i, barOf(i))}<br>Godown: ${stockText(i, godownOf(i))}</div></td>
+      <td class="num">${inp(i, 'q', isSpirit(i) ? 'bar full bottles' : 'bar units', isSpirit(i) ? 'btl' : 'units')}</td><td class="num">${isSpirit(i) ? inp(i, 'ml', 'bar loose ml', 'ml') : ''}</td><td class="num">${inp(i, 'g', isSpirit(i) ? 'godown bottles' : 'godown units', isSpirit(i) ? 'btl' : 'units')}</td></tr>`).join('')}</tbody>` : ''; }).join('')}
     </table></div>` : '<p>There are no stock items yet. Add items first with “+ Add item”, or upload an invoice in Stock in.</p>'}
     <div class="err" id="seErr" role="alert"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">${list.length ? '<button class="btn" id="seBtn" onclick="RD.stockEntrySave()" disabled>Save stock</button>' : ''}<button class="btn sec" id="seNo" onclick="RD.stockEntryClose()">Cancel</button></div>`, '760px');
@@ -708,10 +754,10 @@ function stockEntryRows(){                                     // only the items
 function stockEntryCount(){ const { got, bad } = stockEntryRows(), n = Object.keys(got).length, b = $('seBtn'); b.disabled = !n && !bad; b.textContent = n ? `Save stock (${n} item${n === 1 ? '' : 's'})` : 'Save stock'; }
 function stockEntryClose(){ if (bulkBusy) return; const { got, bad } = stockEntryRows(); if ((bad || Object.keys(got).length) && !confirm('Close without saving the stock you typed?')) return; closeModal(); }
 async function stockEntrySave(){
-  if (!isAdmin() || bulkBusy) return;
+  if (!canStock() || bulkBusy) return;
   const err = $('seErr'), { got, bad } = stockEntryRows(); err.textContent = '';
   if (bad){ $('seQ').value = ''; stockEntryFind(); err.textContent = 'Quantities must be numbers, 0 or more.'; bad.focus(); return; }
-  const list = Object.keys(got).filter(byId).map(id => { const it = byId(id), g = got[id]; return { id, stock: isSpirit(it) ? (g.q || 0) * it.volumeMl + (g.ml || 0) : (g.q || 0) }; });
+  const list = Object.keys(got).filter(byId).map(id => { const it = byId(id), g = got[id]; const per = isSpirit(it) ? it.volumeMl : 1; return { id, ...(g.q != null || g.ml != null ? { bar: (g.q || 0) * per + (g.ml || 0) } : {}), ...(g.g != null ? { godown: g.g * per } : {}) }; });
   if (!list.length){ err.textContent = 'Type the stock for at least one item.'; return; }
   bulkBusy = true; $('seBtn').disabled = $('seNo').disabled = true; $('seBtn').textContent = 'Saving…';
   try{
@@ -723,10 +769,10 @@ async function stockEntrySave(){
 
 function wipeForm(){
   if (!isAdmin()) return;
-  const n = items.filter(i => Number(i.stock)).length;
+  const n = items.filter(i => Number(i.stock) || Number(i.godown)).length;
   if (!n){ bulkModal('<h3>Wipe all stock</h3><p>All stock is already zero.</p><button class="btn" onclick="RD.closeModal()">OK</button>', '480px'); return; }
   bulkModal(`<h3>Wipe all stock</h3>
-    <p>This sets the stock of <b>${n} item${n === 1 ? '' : 's'}</b> to <b>zero</b>, in every category. It cannot be undone.</p>
+    <p>This sets the stock of <b>${n} item${n === 1 ? '' : 's'}</b> to <b>zero</b>, at the bar counter and in the godown. It cannot be undone.</p>
     <p class="muted small">Items, prices, bills, purchases and reports are kept. Items with zero stock cannot be billed until you enter stock again.</p>
     <div class="field"><label style="text-transform:none;font-size:14px;color:var(--text);"><input type="checkbox" id="wpCsv" style="width:auto;" checked> Download the current stock as a CSV file first</label></div>
     <div class="field"><label for="wpWord">Type WIPE to confirm</label><input id="wpWord" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="document.getElementById('wpBtn').disabled=this.value.trim().toUpperCase()!=='WIPE'"></div>
@@ -738,7 +784,7 @@ async function wipeStock(){
   bulkBusy = true; const btn = $('wpBtn'); btn.disabled = $('wpNo').disabled = true; btn.textContent = 'Wiping…'; $('wpErr').textContent = '';
   try{
     if ($('wpCsv').checked){ exportStock(); $('wpCsv').checked = false; }      // once only: a retry must not save a half-wiped list
-    const n = await setStocks(items.map(i => ({ id: i.id, stock: 0 })), 'wipe', 'Wipe all stock', (d, t) => { btn.textContent = `Wiping… ${d} of ${t}`; });
+    const n = await setStocks(items.map(i => ({ id: i.id, bar: 0, godown: 0 })), 'wipe', 'Wipe all stock', (d, t) => { btn.textContent = `Wiping… ${d} of ${t}`; });
     bulkDone('Stock wiped', `Stock is now zero for all items (${n} changed). Enter the new stock when you are ready.`);
     $('modalHost').querySelector('.box').insertAdjacentHTML('beforeend', ' <button class="btn sec" onclick="RD.stockEntry()">Enter stock now</button>');
   } catch(e){ console.error(e); $('wpErr').textContent = 'Could not finish. Some items may still have stock. Check the connection and press Wipe again.'; btn.disabled = $('wpNo').disabled = false; btn.textContent = 'Wipe all stock'; }
@@ -754,7 +800,7 @@ async function rPurch(){
       <div class="field"><label>Item *</label><select id="pItem" onchange="RD.purchUnit()">${items.filter(i => i.track).map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
       <div class="field"><label>Quantity <span id="pU"></span></label><input id="pQty" type="number" min="0" step="any"></div>
       <div class="field"><label>Total cost ₹</label><input id="pCost" type="number" min="0" step="any"></div></div>
-    <div class="row"><div class="field"><label>Supplier / depot</label><input id="pSup" maxlength="60"></div><div class="field"><label>Invoice no.</label><input id="pInv" maxlength="30"></div></div>
+    <div class="row"><div class="field"><label for="pPlace">Received at</label><select id="pPlace"><option value="godown">Godown</option><option value="bar">Bar counter</option></select></div><div class="field"><label>Supplier / depot</label><input id="pSup" maxlength="60"></div><div class="field"><label>Invoice no.</label><input id="pInv" maxlength="30"></div></div>
     <div class="err" id="pErr" role="alert"></div><button class="btn" onclick="RD.savePurch()">Add to stock</button></div>
     <div class="card"><div class="toolbar"><div class="field"><label>From</label><input type="date" id="pf" value="${purchFrom}" onchange="RD.purchRange()"></div><div class="field"><label>To</label><input type="date" id="pt" value="${purchTo}" onchange="RD.purchRange()"></div>
     <button class="btn sec" style="margin-left:auto;align-self:end;" onclick="RD.purchCsv()">Download CSV</button></div>
@@ -777,6 +823,8 @@ function purchCsv(){
   csv([['Purchase date', 'Item', 'Qty', 'Actual cost', 'Proportion value', 'Total cost', 'Supplier', 'Invoice'], ...purchList.map(p => [p.date, p.name, p.qty, p.actualCost != null ? p.actualCost : p.cost, p.propValue || 0, p.cost, p.supplier || '', p.invoice || ''])], `stock-in-${purchFrom}-to-${purchTo}.csv`);
 }
 async function savePurch(){
+  if (!canStock()) return;
+  const place = $('pPlace').value;
   const err = $('pErr'); err.textContent = '';
   const id = $('pItem').value, it = byId(id), qty = Number($('pQty').value), cost = Number($('pCost').value) || 0, date = $('pDate').value;
   if (!it){ err.textContent = 'Choose an item.'; return; } if (!(qty > 0)){ err.textContent = 'Enter the quantity received.'; return; } if (!date){ err.textContent = 'Choose the date.'; return; }
@@ -784,9 +832,9 @@ async function savePurch(){
   try{
     await runTransaction(db, async tx => {
       const ref = doc(db, 'pubItems', id), s = await tx.get(ref);
-      tx.update(ref, { stock: r2((s.data().stock || 0) + add), ...(cost && qty ? { cost: r2(cost / qty) } : {}) });
-      tx.set(doc(collection(db, 'pubPurchases')), { date, itemId: id, name: it.name, qty, cost, actualCost: cost, propValue: 0, supplier: $('pSup').value.trim(), invoice: $('pInv').value.trim(), by: me.name, at: new Date().toISOString() });
-      tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: add, reason: 'purchase', by: me.name, at: new Date().toISOString() });
+      tx.update(ref, { stock: r2((s.data().stock || 0) + add), ...(place === 'godown' ? { godown: r2(godownOf(s.data()) + add) } : {}), ...(cost && qty ? { cost: r2(cost / qty) } : {}) });
+      tx.set(doc(collection(db, 'pubPurchases')), { date, itemId: id, name: it.name, qty, cost, actualCost: cost, propValue: 0, place, supplier: $('pSup').value.trim(), invoice: $('pInv').value.trim(), by: me.name, at: new Date().toISOString() });
+      tx.set(doc(collection(db, 'pubStockLog')), { itemId: id, name: it.name, delta: add, place, reason: 'purchase', by: me.name, at: new Date().toISOString() });
     });
     $('pQty').value = ''; $('pCost').value = ''; $('pInv').value = ''; loadPurch();
   } catch(e){ console.error(e); err.textContent = 'Could not save. Please try again.'; }
@@ -1286,7 +1334,8 @@ function icdcDraw(){
     <div class="row"><div class="field"><label>Purchase date</label><input type="date" value="${icdc.date}" max="${today()}" onchange="RD.icdcHead('date',this.value)"></div>
       <div class="field"><label>Invoice no. (ICDC)</label><input value="${esc(icdc.invoiceNo)}" onchange="RD.icdcHead('invoiceNo',this.value)"></div>
       <div class="field"><label>Supplier / depot</label><input value="${esc(icdc.supplier)}" onchange="RD.icdcHead('supplier',this.value)"></div>
-      <div class="field"><label>Invoice Sales Value ₹</label><input type="number" step="any" value="${icdc.salesValue ?? ''}" oninput="RD.icdcHead('salesValue',this.value)"></div></div>
+      <div class="field"><label>Invoice Sales Value ₹</label><input type="number" step="any" value="${icdc.salesValue ?? ''}" oninput="RD.icdcHead('salesValue',this.value)"></div>
+      <div class="field"><label>Received at</label><select id="icPlace" onchange="RD.icdcHead('place',this.value)"><option value="godown">Godown</option><option value="bar" ${icdc.place === 'bar' ? 'selected' : ''}>Bar counter</option></select></div></div>
     <div class="scroll"><table><thead><tr><th>Purchase date</th><th>Item on invoice</th><th>Stock item</th><th class="num">Qty (bottles)</th><th class="num">Actual cost ₹</th><th class="num">Proportion value ₹</th><th class="num">Total cost ₹</th><th class="num">Cost / bottle ₹</th><th></th></tr></thead><tbody>
     ${icdc.rows.map((r, i) => `<tr id="ir${i}"><td style="white-space:nowrap;">${fmtD(icdc.date)}</td>
       <td style="min-width:190px;"><input value="${esc(r.name)}" onchange="RD.icdcSet(${i},'name',this.value)">${r.code ? `<div class="small muted">Brand no. ${esc(r.code)}${r.fromMemo ? ' · rate from last invoice' : ''}</div>` : (r.fromMemo ? '<div class="small muted">rate from last invoice</div>' : '')}</td>
@@ -1324,6 +1373,8 @@ function icdcCsv(){
     ['', '', 'Total items value', '', c.qty, c.sumActual, c.extra, c.sumTotal, '']], `invoice-${icdc.invoiceNo || icdc.date}.csv`);
 }
 async function icdcSave(){
+  if (!canStock()) return;
+  const place = icdc.place === 'bar' ? 'bar' : 'godown';
   const err = $('icErr'); err.textContent = '';
   const c = icdcCalc();
   if (!icdc.date){ err.textContent = 'Choose the purchase date.'; return; }
@@ -1358,17 +1409,17 @@ async function icdcSave(){
       const ids = [...new Set(icdc.rows.map(r => r.itemId))], snaps = {};
       for (const id of ids) if (!freshById[id]) snaps[id] = await tx.get(doc(db, 'pubItems', id));
       ids.forEach(id => { if (!freshById[id] && !snaps[id].exists()) throw new Error('GONE'); });
-      const stock = {}; ids.forEach(id => stock[id] = freshById[id] ? 0 : (snaps[id].data().stock || 0));
+      const stock = {}, god = {}; ids.forEach(id => { stock[id] = freshById[id] ? 0 : (snaps[id].data().stock || 0); god[id] = freshById[id] ? 0 : godownOf(snaps[id].data()); });
       const lastUnit = {};
       icdc.rows.forEach((r, i) => {
         const it = itemOf(r.itemId), q = Number(r.qty), add = q * (isSpirit(it) ? it.volumeMl : 1), o = c.out[i];
-        stock[r.itemId] = r2(stock[r.itemId] + add); lastUnit[r.itemId] = o.unit;
+        stock[r.itemId] = r2(stock[r.itemId] + add); if (place === 'godown') god[r.itemId] = r2(god[r.itemId] + add); lastUnit[r.itemId] = o.unit;
         tx.set(doc(collection(db, 'pubPurchases')), { date: icdc.date, itemId: r.itemId, name: it.name, invoiceName: r.name, qty: q, actualCost: r2(Number(r.actual)), propValue: o.prop, cost: o.total, unitCost: o.unit,
-          supplier: icdc.supplier, invoice: icdc.invoiceNo, source: 'invoice', by: me.name, at: now });
-        tx.set(doc(collection(db, 'pubStockLog')), { itemId: r.itemId, name: it.name, delta: add, reason: 'purchase', ref: icdc.invoiceNo, by: me.name, at: now });
+          place, supplier: icdc.supplier, invoice: icdc.invoiceNo, source: 'invoice', by: me.name, at: now });
+        tx.set(doc(collection(db, 'pubStockLog')), { itemId: r.itemId, name: it.name, delta: add, place, reason: 'purchase', ref: icdc.invoiceNo, by: me.name, at: now });
       });
-      ids.forEach(id => { if (freshById[id]) tx.set(freshById[id].ref, { ...freshById[id].data, stock: stock[id], cost: lastUnit[id] || 0 });
-        else tx.update(doc(db, 'pubItems', id), { stock: stock[id], ...(lastUnit[id] ? { cost: lastUnit[id] } : {}) }); });
+      ids.forEach(id => { if (freshById[id]) tx.set(freshById[id].ref, { ...freshById[id].data, stock: stock[id], godown: god[id], cost: lastUnit[id] || 0 });
+        else tx.update(doc(db, 'pubItems', id), { stock: stock[id], ...(place === 'godown' ? { godown: god[id] } : {}), ...(lastUnit[id] ? { cost: lastUnit[id] } : {}) }); });
     });
     // remember brand numbers, names and case rates for the next invoice
     icdc.rows.forEach(r => { if (r.code) icdcMemo['c' + r.code] = r.itemId; icdcMemo['n' + icdcKey(r.name).slice(0, 18)] = r.itemId; const q = Number(r.qty), a = Number(r.actual); if (q > 0 && a > 0){ icdcMemo['r' + r.itemId] = r2(a * (r.pack || 12) / q); if (r.code) icdcMemo['k' + r.code] = icdcMemo['r' + r.itemId]; } });
@@ -2982,7 +3033,7 @@ function rUsers(){
     <div class="field"><label>Username *</label><input id="uUser" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="e.g. ravi or bar1" maxlength="30"></div>
     <div class="field"><label>Email (optional)</label><input id="uMail" type="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="name@mail.com"></div>
     <div class="field"><label>Password * (min 8, case-sensitive)</label><input id="uPass" ${PASS_ATTRS}></div>
-    <div class="field"><label>Role *</label><select id="uRole"><option value="cashier">Cashier (billing, bills, day close)</option><option value="supervisor">Supervisor (stock in, inventory)</option><option value="manager">Manager (staff attendance)</option><option value="admin">Admin (everything)</option></select></div></div>
+    <div class="field"><label>Role *</label><select id="uRole"><option value="cashier">Cashier (billing, bills, day close)</option><option value="supervisor">Supervisor (view stock only)</option><option value="manager">Manager (stock, staff attendance)</option><option value="admin">Admin (everything)</option></select></div></div>
     <div class="small muted">They can sign in with the username or, if you enter one, the email. Username: 3–30 small letters, numbers, dot, dash or underscore.</div>
     <div class="err" id="uErr" role="alert">${userMsg}</div><button class="btn" id="uBtn" onclick="RD.addUser()">Create login</button></div>
     <div class="card scroll"><table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
@@ -3154,7 +3205,7 @@ async function publishMenu(){
 }
 
 Object.assign(window, { RD: { login, logout, forgot, pickRole, setup, showSetup, tab, closeModal, posSearch, posCat: posCatSet, pick, addOpt, qty: qtyChg, drawCart, clearCart, makeBill, printBill, billDay: v => { billDay = v; rBills(); }, viewBill, voidBill,
-  invCat: v => { invCat = v; rInv(); }, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, userResetForm, userReset, userNameForm, userNameSave, myPassForm, myPassSave, saveSet, publishMenu } });
+  invCat: v => { invCat = v; rInv(); }, invPlace: v => { invPlace = v; rInv(); }, moveForm, saveMove, exportStock, itemForm, itemKind, saveItem, adjForm, saveAdj, purchUnit, purchRange, savePurch, expM, expSave, delExp, runRep, repCsv, addUser, userRole, userActive, userResetForm, userReset, userNameForm, userNameSave, myPassForm, myPassSave, saveSet, publishMenu } });
 Object.assign(window.RD, { expRead, expTypePick, expClear, expBillOff, expEdit, expBillView, expCsv, expTypesForm, expTypeSet, expTypeDel, expTypeAdd, expTypesDone, expFixedOne, expFixedAll, joinFor, joinPick, joinSet, joinPreview, joinShare, joinPdf, joinPrint, joinWa, hrGo, empSearch, empLeft, empForm, empSplit, empSave, empCsv, docAdd, docUnq, docDel, docView, attSet, attMark, attAll, attSave, payM, paySet, paySave, payUnlock, payCsv, slip, slipShare, slipPdf, slipWa, slipPrint,
   bkSet, bkFrom, bkSplit, bkClear, bkOfferPreview, bkOfferPdf, bkOfferShare, bkOfferPrint, bkM, bkSlip, bkSlipPdf, bkSlipShare, bkSlipPrint, bkAllPdf, bkAllShare, bkAllPrint,
   offerFor, offerSet, offerFill, offerPreview, offerShare, offerShareWa, offerPdf, offerPrint, offerWa, resumeRead, resumeClear, hrSave, dcSetDay, dcF, dcRead, dcSave, dcWa, dcPrint, dcCsv });
